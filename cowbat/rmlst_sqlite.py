@@ -8,11 +8,22 @@ Methods for rMLST typing using SQLite database
 import logging
 import os
 import sqlite3
-from typing import Tuple
+from typing import (
+    Any,
+    Dict,
+    List,
+    Tuple
+)
 
 # Third-party imports
 from olctools.accessoryFunctions.accessoryFunctions import CustomBox
-import pandas as pd
+
+# Local imports
+from cowbat.database_utils import (
+    create_sqlite_database,
+    define_output_columns,
+    get_db_columns,
+)
 
 __author__ = 'adamkoziol'
 
@@ -32,6 +43,7 @@ def _sqlite_database(
     Returns:
         Tuple[str, str]: Path to the SQLite database and the rMLST profile file
     """
+    print("Entering _sqlite_database")
     # Set the path to the SQLite database
     sqlite_database = os.path.join(
         reference_file_path,
@@ -41,64 +53,23 @@ def _sqlite_database(
 
     # Set the path to the rMLST profile file
     profile_path = os.path.join(
-            reference_file_path,
-            'rmlst',
-            'profile.txt'
-        )
+        reference_file_path,
+        'rmlst',
+        'profile.txt'
+    )
+
+    # Ensure the directory structure exists
+    os.makedirs(os.path.dirname(sqlite_database), exist_ok=True)
 
     # Ensure that the SQLite database exists
     if not os.path.isfile(sqlite_database):
-
         # Create the SQLite database
-        _create_rmlst_database(
+        create_sqlite_database(
             database_path=sqlite_database,
             logger=logger,
             profile_path=profile_path
         )
     return sqlite_database, profile_path
-
-
-def _create_rmlst_database(
-    *,  # Enforce keyword arguments
-    database_path: str,
-    logger: logging.Logger,
-    profile_path: str,
-) -> None:
-    """Ensure SQLite database exists, create if needed.
-
-    Args:
-        database_path: Path to SQLite database
-        logger: Logger object
-        profile_path: Path to rMLST TSV profile file
-    """
-    logger.info('Creating SQLite database: %s', database_path)
-
-    # Create database connection
-    conn = sqlite3.connect(database_path)
-
-    # Read and convert profiles
-    logger.debug('Reading profiles from TSV')
-    profiles = pd.read_csv(
-        profile_path,
-        sep='\t'
-    )
-
-    # Create table
-    logger.debug('Creating profiles table')
-    profiles.to_sql(
-        'profiles',
-        conn,
-        if_exists='replace',
-        index=False
-    )
-
-    # Create indexes
-    logger.debug('Creating database indexes')
-    conn.execute('CREATE INDEX idx_rst ON profiles(rST)')
-    conn.execute('CREATE INDEX idx_species ON profiles(species)')
-
-    conn.close()
-    logger.info('Database creation complete')
 
 
 def _get_rmlst_profiles(
@@ -123,17 +94,12 @@ def _get_rmlst_profiles(
     cursor = conn.cursor()
 
     # Get column names
-    cursor.execute("PRAGMA table_info(profiles)")
-    db_columns = [col[1] for col in cursor.fetchall()]
+    db_columns = get_db_columns(cursor=cursor)
+    print(f"db_columns: {db_columns}")
 
     # Define output column order
-    output_columns = [
-        'Strain', 'Genus', 'rMLST_genus', 'species', 'subspecies', 'lineage',
-        'sublineage', 'other_designation', 'notes', 'SequenceType', 'Matches'
-    ]
-    # Add BACT genes to columns
-    bact_columns = [col for col in db_columns if col.startswith('BACT')]
-    output_columns.extend(bact_columns)
+    output_columns = define_output_columns(db_columns=db_columns)
+    print(f"output_columns: {output_columns}")
 
     # Create/check report file
     file_exists = os.path.isfile(report)
@@ -145,130 +111,38 @@ def _get_rmlst_profiles(
             report.write('\t'.join(output_columns) + '\n')
 
         # Phase 1: Try perfect matches first
-        conditions = []
-        for locus, alleles in sample.rmlst.allele_calls.items():
-            if len(alleles) == 1:
-                conditions.append(
-                    f"({locus} = '{alleles[0]}' OR {locus} = 'N')"
-                )
-            else:
-                conditions.append(f"{locus} = 'N'")
-
-        query = f"""
-        SELECT *
-        FROM profiles
-        WHERE {' AND '.join(conditions)}
-        """
-
-        # Execute query
-        cursor.execute(query)
-        perfect_matches = cursor.fetchall()
+        perfect_matches = _find_perfect_matches(
+            cursor=cursor,
+            sample=sample,
+            logger=logger
+        )
+        print(f"perfect_matches: {perfect_matches}")
 
         if perfect_matches:
-            logger.debug("Found perfect matches!")
-            matches = []
-            for match in perfect_matches:
-                profile_dict = dict(zip(db_columns, match))
-                matches.append(
-                    {
-                        'rST': profile_dict['rST'],
-                        'genus': profile_dict['genus'],
-                        'species': profile_dict['species'],
-                        'subspecies': profile_dict.get('subspecies', ''),
-                        'lineage': profile_dict.get('lineage', ''),
-                        'sublineage': profile_dict.get('sublineage', ''),
-                        'other_designation': profile_dict.get(
-                            'other_designation', ''
-                        ),
-                        'notes': profile_dict.get('notes', ''),
-                        'matches': len(conditions),
-                        'total': len(conditions),
-                        'percent': 100.0,
-                        'alleles': {
-                            col: (val, sample.rmlst.allele_calls.get(col, []))
-                            for col, val in zip(db_columns, match)
-                        }
-                    }
-                )
+            matches = _process_perfect_matches(
+                perfect_matches=perfect_matches,
+                db_columns=db_columns,
+                sample=sample,
+                logger=logger
+            )
         else:
             # Phase 2: Find best partial matches
-            logger.debug("No perfect matches, finding best partial matches...")
-            cursor.execute("SELECT * FROM profiles")
-            profiles = cursor.fetchall()
-
-            # Initialize best count and matches
-            best_count = 0
-            matches = []
-
-            for profile in profiles:
-                match_count = 0
-                profile_dict = dict(zip(db_columns, profile))
-                allele_mapping = {}
-
-                # Count matches and track alleles
-                for locus, alleles in sample.rmlst.allele_calls.items():
-                    db_value = profile_dict[locus]
-                    allele_mapping[locus] = (db_value, alleles)
-                    if db_value == 'N' or any(
-                        str(allele) == str(db_value) for allele in alleles
-                    ):
-                        match_count += 1
-
-                # Only keep if it's the best match so far
-                if match_count >= best_count:
-                    if match_count > best_count:
-                        matches = []  # Clear previous
-                        best_count = match_count
-                    matches.append({
-                        'rST': profile_dict['rST'],
-                        'genus': profile_dict['genus'],
-                        'species': profile_dict['species'],
-                        'subspecies': profile_dict.get('subspecies', ''),
-                        'lineage': profile_dict.get('lineage', ''),
-                        'sublineage': profile_dict.get('sublineage', ''),
-                        'other_designation': profile_dict.get(
-                            'other_designation', ''
-                        ),
-                        'notes': profile_dict.get('notes', ''),
-                        'matches': match_count,
-                        'total': len(sample.rmlst.allele_calls),
-                        'percent': (
-                            match_count / len(sample.rmlst.allele_calls)
-                        ) * 100,
-                        'alleles': allele_mapping
-                    })
+            matches = _find_best_partial_matches(
+                cursor=cursor,
+                sample=sample,
+                db_columns=db_columns,
+                logger=logger
+            )
+        print(f"matches: {matches}")
 
         # Write matching profiles
-        if matches:
-            for match in matches:
-                # Build profile line in new column order
-                logger.debug("Writing profile: %s", match)
-                profile_line = [
-                    str(sample.name),  # Strain
-                    str(sample.general.reference_genus),  # Genus
-                    str(match['genus']),  # rMLST_genus
-                    str(match['species']),
-                    str(match.get('subspecies', '')),  # Convert None to ''
-                    str(match.get('lineage', '')),
-                    str(match.get('sublineage', '')),
-                    str(match.get('other_designation', '')),
-                    str(match.get('notes', '')),
-                    str(match['rST']),
-                    str(match['matches'])
-                ]
-
-                # Add formatted alleles
-                for col in bact_columns:
-                    if col in match['alleles']:
-                        expected, observed = match['alleles'][col]
-                        profile_line.append(_format_allele_display(
-                            observed=observed,
-                            expected=expected
-                        ))
-                    else:
-                        profile_line.append('N')
-
-                report.write('\t'.join(profile_line) + '\n')
+        _write_matching_profiles(
+            matches=matches,
+            bact_columns=[col for col in db_columns if col.startswith('BACT')],
+            report=report,
+            sample=sample,
+            logger=logger
+        )
 
     # Store results
     sample.rmlst.matches = {
@@ -286,7 +160,199 @@ def _get_rmlst_profiles(
         matches[0]['total'],
         matches[0]['percent']
     )
+
     return sample
+
+
+def _find_perfect_matches(
+    *,  # Enforce keyword arguments
+    cursor: sqlite3.Cursor,
+    sample: CustomBox,
+    logger: logging.Logger
+) -> List[Tuple]:
+    """
+    Find perfect matches for the sample alleles.
+
+    Args:
+        cursor: SQLite cursor object
+        sample: Sample metadata object
+        db_columns: List of database column names
+        logger: Logger object
+
+    Returns:
+        List[Tuple]: List of perfect match rows
+    """
+    logger.debug("Finding perfect matches...")
+
+    # Build query conditions
+    conditions = []
+    for locus, alleles in sample.rmlst.allele_calls.items():
+        if len(alleles) == 1:
+            conditions.append(
+                f"({locus} = '{alleles[0]}' OR {locus} = 'N')"
+            )
+        else:
+            conditions.append(f"{locus} = 'N'")
+
+    query = f"""
+    SELECT *
+    FROM profiles
+    WHERE {' AND '.join(conditions)}
+    """
+
+    cursor.execute(query)
+    perfect_matches = cursor.fetchall()
+
+    if perfect_matches:
+        logger.debug("Found perfect matches!")
+    return perfect_matches
+
+
+def _process_perfect_matches(
+    *,  # Enforce keyword arguments
+    perfect_matches: List[Tuple],
+    db_columns: List[str],
+    sample: CustomBox,
+    logger: logging.Logger
+) -> List[Dict]:
+    """
+    Process perfect matches and create match dictionaries.
+
+    Args:
+        perfect_matches: List of perfect match rows
+        db_columns: List of database column names
+        sample: Sample metadata object
+        logger: Logger object
+
+    Returns:
+        List[Dict]: List of match dictionaries
+    """
+    logger.debug("Processing perfect matches...")
+    # Create a list to store match dictionaries
+    matches = []
+    for match in perfect_matches:
+        profile_dict = dict(zip(db_columns, match))
+        matches.append(
+            {
+                'rST': profile_dict['rST'],
+                'genus': profile_dict['genus'],
+                'species': profile_dict['species'],
+                'subspecies': profile_dict.get('subspecies', ''),
+                'lineage': profile_dict.get('lineage', ''),
+                'sublineage': profile_dict.get('sublineage', ''),
+                'other_designation': profile_dict.get('other_designation', ''),
+                'notes': profile_dict.get('notes', ''),
+                'matches': len(sample.rmlst.allele_calls),
+                'total': len(sample.rmlst.allele_calls),
+                'percent': 100.0,
+                'alleles': {
+                    col: (val, sample.rmlst.allele_calls.get(col, []))
+                    for col, val in zip(db_columns, match)
+                }
+            }
+        )
+    return matches
+
+
+def _find_best_partial_matches(
+    *,  # Enforce keyword arguments
+    cursor: sqlite3.Cursor,
+    sample: CustomBox,
+    db_columns: List[str],
+    logger: logging.Logger
+) -> List[Dict]:
+    """
+    Find best partial matches for the sample alleles.
+
+    Args:
+        cursor: SQLite cursor object
+        sample: Sample metadata object
+        db_columns: List of database column names
+        logger: Logger object
+
+    Returns:
+        List[Dict]: List of best partial match dictionaries
+    """
+    logger.debug("No perfect matches, finding best partial matches...")
+    cursor.execute("SELECT * FROM profiles")
+    profiles = cursor.fetchall()
+
+    best_count = 0
+    matches = []
+
+    for profile in profiles:
+        match_count = 0
+        profile_dict = dict(zip(db_columns, profile))
+        allele_mapping = {}
+
+        for locus, alleles in sample.rmlst.allele_calls.items():
+            db_value = profile_dict[locus]
+            allele_mapping[locus] = (db_value, alleles)
+            if db_value == 'N' or any(
+                str(allele) == str(db_value) for allele in alleles
+            ):
+                match_count += 1
+
+        if match_count >= best_count:
+            if match_count > best_count:
+                matches = []  # Clear previous
+                best_count = match_count
+            matches.append({
+                'rST': profile_dict['rST'],
+                'genus': profile_dict['genus'],
+                'species': profile_dict['species'],
+                'subspecies': profile_dict.get('subspecies', ''),
+                'lineage': profile_dict.get('lineage', ''),
+                'sublineage': profile_dict.get('sublineage', ''),
+                'other_designation': profile_dict.get('other_designation', ''),
+                'notes': profile_dict.get('notes', ''),
+                'matches': match_count,
+                'total': len(sample.rmlst.allele_calls),
+                'percent': (
+                    match_count / len(sample.rmlst.allele_calls)
+                ) * 100,
+                'alleles': allele_mapping
+            })
+    return matches
+
+
+def _write_matching_profiles(
+    *,
+    matches: List[Dict[str, Any]],
+    bact_columns: List[str],
+    report: Any,
+    sample: CustomBox,
+    logger: logging.Logger
+) -> None:
+    """
+    Write matching profiles to the report file.
+
+    Args:
+        matches: List of matching profiles
+        bact_columns: List of bacterial columns
+        report: Report file handle
+        sample: Sample metadata object
+        logger: Logger object
+    """
+    for match in matches:
+        row = [
+            sample.name,
+            str(sample.general.reference_genus),  # Genus
+            match['genus'],
+            match['species'],
+            match.get('subspecies', ''),
+            match.get('lineage', ''),
+            match.get('sublineage', ''),
+            match.get('other_designation', ''),
+            match.get('notes', ''),
+            match['rST'],
+            match['matches']
+        ]
+        for col in bact_columns:
+            row.append(match['alleles'][col][0])
+        row_str = '\t'.join(map(str, row)) + '\n'
+        logger.debug("Writing row: %s", row_str)
+        report.write(row_str)
 
 
 def _format_allele_display(

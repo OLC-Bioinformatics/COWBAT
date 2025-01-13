@@ -14,8 +14,6 @@ from olctools.accessoryFunctions.metadata import CustomBox
 
 # Local imports
 from cowbat.rmlst import (
-    _create_and_run_kma_gene_command,
-    _create_and_run_kma_index,
     _create_and_run_kma_sub_index,
     _create_kma_sub_command,
     _create_sub_databases,
@@ -26,7 +24,6 @@ from cowbat.rmlst import (
     _get_allele_calls,
     _get_rmlst_genes,
     _identify_unmapped_genes,
-    _link_rmlst_gene_file,
     _parse_kma_results,
     _parse_results_and_get_profiles,
     _process_sub_databases,
@@ -141,7 +138,12 @@ class TestRMLST:
         assert updated_metadata == self.metadata
 
     @patch('os.path.isfile')
-    @patch('builtins.open', new_callable=mock_open, read_data='header\nBACT000001_5776\t63672\t12\t1674\t100.00\t100.00\t100.00\t100.00\t38.14\t63633.45\t1.0e-26\n')
+    @patch(
+        'builtins.open',
+        new_callable=mock_open,
+        read_data='header\nBACT000001_5776\t63672\t12\t1674\t100.00\t100.00'
+        '\t100.00\t100.00\t38.14\t63633.45\t1.0e-26\n'
+    )
     @patch('cowbat.rmlst._update_report')
     @patch('cowbat.rmlst._identify_unmapped_genes')
     @patch('cowbat.rmlst._run_kma_command')
@@ -152,7 +154,7 @@ class TestRMLST:
         mock_run_kma_cmd,
         mock_identify_genes,
         mock_update_report,
-        mock_open_instance,
+        _,
         mock_isfile
     ):
         """
@@ -188,7 +190,10 @@ class TestRMLST:
         )
         mock_update_report.assert_called_once_with(
             best_alleles={
-                'BACT000001_5776': 'BACT000001_5776\t63672\t12\t1674\t100.00\t100.00\t100.00\t100.00\t38.14\t63633.45\t1.0e-26\n'
+                'BACT000001_5776': (
+                    'BACT000001_5776\t63672\t12\t1674\t100.00\t100.00\t100.00'
+                    '\t100.00\t38.14\t63633.45\t1.0e-26\n'
+                )
             },
             logger=self.logger,
             sample=self.metadata[0]
@@ -330,7 +335,12 @@ class TestRMLST:
         )
         assert best_alleles == {'best_alleles': 'best_line'}
 
-    @patch('builtins.open', new_callable=mock_open, read_data='header\nBACT000001_5776\t63672\t12\t1674\t100.00\t100.00\t100.00\t100.00\t38.14\t63633.45\t1.0e-26\n')
+    @patch(
+        'builtins.open',
+        new_callable=mock_open,
+        read_data='header\nBACT000001_5776\t63672\t12\t1674\t100.00\t100.00\t'
+        '100.00\t100.00\t38.14\t63633.45\t1.0e-26\n'
+    )
     @patch('os.path.isfile')
     @patch('cowbat.rmlst._process_sub_databases')
     @patch('cowbat.rmlst._create_sub_databases')
@@ -363,14 +373,8 @@ class TestRMLST:
         )
 
         # Ensure the mock_open_instance is correctly set up
-        mock_open_instance.return_value.__enter__.return_value = mock_open_instance.return_value
-
-        # Add debug statements
-        print("Debug: mock_isfile.return_value =", mock_isfile.return_value)
-        print("Debug: mock_open_instance =", mock_open_instance)
-        print("Debug: mock_extract_sequences.return_value =", mock_extract_sequences.return_value)
-        print("Debug: mock_create_sub_databases.return_value =", mock_create_sub_databases.return_value)
-        print("Debug: mock_process_sub_databases.return_value =", mock_process_sub_databases.return_value)
+        mock_open_instance.return_value.__enter__.return_value = \
+            mock_open_instance.return_value
 
         best_allele, best_line = _filter_database(
             gene='BACT000001',
@@ -382,9 +386,6 @@ class TestRMLST:
             sample=sample,
             threads=self.threads
         )
-
-        print("Debug: best_allele =", best_allele)
-        print("Debug: best_line =", best_line)
 
         assert best_allele == 'BACT000001_5776'
         assert best_line == (

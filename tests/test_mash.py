@@ -44,6 +44,7 @@ class TestMash:
         cls.reference_file_path = 'tests/testdata/reference'
         cls.report_path = 'tests/testdata/report'
         cls.threads = 4
+        cls.logger = logging.getLogger()
         cls.metadata = [
             CustomBox({
                 'name': 'sample1',
@@ -79,6 +80,7 @@ class TestMash:
             analysis_type=self.analysis_type,
             error_logger=logging,
             log_file=self.log_file,
+            logger=self.logger,
             metadata=self.metadata,
             reference_file_path=self.reference_file_path,
             report_path=self.report_path,
@@ -132,6 +134,7 @@ class TestMash:
         updated_metadata = sketching(
             analysis_type=self.analysis_type,
             log_file=self.log_file,
+            logger=self.logger,
             metadata=self.metadata,
             reference_file_path=self.reference_file_path,
             threads=self.threads
@@ -196,11 +199,11 @@ class TestMash:
         Test the _check_file_extension function.
         """
         sample = self.metadata[0]
-        assert _check_file_extension(sample) is False
+        assert _check_file_extension(sample=sample) is False
         sample.general.trimmed_corrected_fastq_files = [
             'tests/testdata/sample1.fasta'
         ]
-        assert _check_file_extension(sample) is True
+        assert _check_file_extension(sample=sample) is True
 
     @patch('os.path.isfile')
     @patch('genemethods.assemblypipeline.mash.run_subprocess')
@@ -219,6 +222,7 @@ class TestMash:
         _run_mash_sketch(
             analysis_type=self.analysis_type,
             log_file=self.log_file,
+            logger=self.logger,
             sample=sample
         )
         mock_run_subprocess.assert_called_once_with('mash sketch command')
@@ -254,6 +258,7 @@ class TestMash:
         mashing(
             analysis_type=self.analysis_type,
             log_file=self.log_file,
+            logger=self.logger,
             metadata=self.metadata
         )
         mock_run_subprocess.assert_called_once_with('mash command')
@@ -322,6 +327,7 @@ class TestMash:
 
         updated_metadata = parsing(
             analysis_type=self.analysis_type,
+            logger=self.logger,
             metadata=self.metadata,
             reference_file_path=self.reference_file_path
         )
@@ -385,6 +391,7 @@ class TestMash:
 
         write_mash_report(
             analysis_type=self.analysis_type,
+            logger=self.logger,
             metadata=self.metadata,
             report_path=self.report_path
         )

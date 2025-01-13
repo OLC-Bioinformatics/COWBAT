@@ -5,7 +5,7 @@ Unit tests for database utility functions in the Teacup COWBAT pipeline
 # Standard imports
 import logging
 import sqlite3
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
 # Third-party imports
 import pandas as pd
@@ -147,8 +147,8 @@ class TestDatabaseUtils:
         db_columns = ['rST', 'species', 'BACT1', 'BACT2']
         output_columns = define_output_columns(db_columns=db_columns)
         expected_columns = [
-            'Strain', 'Genus', 'rMLST_genus', 'species', 'subspecies', 'lineage',
-            'sublineage', 'other_designation', 'notes', 'SequenceType', 'Matches',
-            'BACT1', 'BACT2'
+            'Strain', 'Genus', 'rMLST_genus', 'species', 'subspecies',
+            'lineage', 'sublineage', 'other_designation', 'notes',
+            'SequenceType', 'Matches', 'BACT1', 'BACT2'
         ]
         assert output_columns == expected_columns

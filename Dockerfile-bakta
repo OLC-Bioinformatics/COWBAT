@@ -1,0 +1,15 @@
+# Use the third-party image as base
+FROM oschwengers/bakta@sha256:cce1ab4c9f4eb1905f49f74ff15d4fa279af0c8db5c9956a49072d08dc635a61
+
+# Install ca-certificates and curl
+RUN apk add --no-cache ca-certificates curl
+
+# Create user and group with specific IDs (1000)
+RUN addgroup -g 1000 baktauser && \
+    adduser -u 1000 -G baktauser -h /home/baktauser -s /bin/sh -D baktauser
+
+# Switch to the new user
+USER baktauser
+
+# Keep the original ENTRYPOINT/CMD from base image
+ENTRYPOINT ["/entrypoint.sh"]

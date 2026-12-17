@@ -37,12 +37,12 @@ setup(
     version=version['__version__'],
     include_package_data=True,
     packages=find_packages(),
-    scripts=[
-        os.path.join('cowbat', 'assembly_pipeline.py'),
-        os.path.join('cowbat', 'assembly_typing.py'),
-        os.path.join('cowbat', 'validation', 'validate_cowbat.py'),
-        os.path.join('cowbat', 'teacup.py'),
-    ],
+    entry_points={
+        'console_scripts': [
+            'cowbat=cowbat.cowbat:cli',
+            'teacup=cowbat.teacup:cli',
+        ],
+    },
     license='MIT',
     author='Adam Koziol',
     author_email='adam.koziol@inspection.gc.ca',

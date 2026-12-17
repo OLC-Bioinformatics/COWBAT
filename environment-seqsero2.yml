@@ -1,0 +1,6 @@
+name: seqsero2
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - seqsero2=1.3.2

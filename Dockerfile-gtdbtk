@@ -1,0 +1,11 @@
+# Use the third-party image as base
+FROM ecogenomic/gtdbtk
+
+# Create user and group with specific IDs (1000)
+RUN groupadd -g 1000 gtdbuser && \
+    useradd -u 1000 -g gtdbuser -m gtdbuser
+
+# Switch to the new user
+USER gtdbuser
+
+# Keep the original ENTRYPOINT/CMD from base image

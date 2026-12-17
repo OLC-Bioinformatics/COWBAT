@@ -2,44 +2,43 @@
 
 ### Basic settings
 
-The pipeline is designed to run with a minimum of two supplied parameters:
+The pipelines are designed to run with a minimum of two supplied parameters:
 
     * path to FASTQ sequence data (-s)
-    * path to reference database (-r)
+    * path to reference database (-d)
+
+Both commands are installed in the shared `cowbat` environment. The separate
+SeqSero2 environment must also be on `PATH` as described in the installation
+guide.
 
 The following command will run the pipeline on the supplied sequences with default parameters
     
 ```
-assembly_pipeline.py -s /path/to/sequences -r /path/to/database
+cowbat -s /path/to/sequences -d /path/to/database
 
+```
+
+For the reduced Teacup workflow, run:
+
+```
+teacup -s /path/to/sequences -d /path/to/database
+
+```
+
+To automatically use the newest installed suite database under a parent
+directory, use `--parental-database-path` instead of `-d`. The suite name is
+used to select the matching `teacup-YYMMDD` or `cowbat-YYMMDD` directory:
+
+```
+cowbat -s /path/to/sequences --parental-database-path /path/to/databases
+teacup -s /path/to/sequences --parental-database-path /path/to/databases
 ```
 
 ### Optional parameters
 
-There are a number of optional parameters than can be supplied to the assembly_pipeline.py script
+Both commands accept `-t/--threads` and `-l/--log` (`DEBUG`, `INFO`,
+`WARNING`, `ERROR`, or `CRITICAL`). Their required paths and all available
+options are listed by `cowbat --help` and `teacup --help`.
 
 ```
-  -h, --help            
-                        show help message and exit
-  -v, --version         
-                        show program's version number and exit
-  
-  -n, --numreads NUMREADS
-                        Specify the number of reads. Paired-reads: 2,
-                        unpaired-reads: 1. Default is paired-end
-  -t, --threads THREADS
-                        Number of threads. Default is the number of cores in
-                        the system
-  -c, --customsamplesheet CUSTOMSAMPLESHEET
-                        Path of folder containing a custom sample sheet and
-                        name of sample sheet file e.g.
-                        /home/name/folder/BackupSampleSheet.csv. Note that
-                        this sheet must still have the same format of Illumina
-                        SampleSheet.csv files
-  -b, --basicassembly   
-                        Performs a basic de novo assembly, and does not
-                        collect run metadata
-  -p, --preprocess      
-                        Performs quality trimming and error correction only. Do
-                        not assemble the trimmed + corrected reads
 ```

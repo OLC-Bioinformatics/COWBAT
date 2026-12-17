@@ -15,6 +15,7 @@ from olctools.accessoryFunctions.metadata import CustomBox
 
 # Local imports
 from cowbat.multiqc import multi_qc
+from cowbat.teacup_report import database_version_from_path
 
 # Constants
 QUALITY_HEADERS = [
@@ -137,6 +138,7 @@ def generate_sample_data(
     Returns:
         str: The data string for the sample.
     """
+    run_data = getattr(sample.run, 'Data', sample.run)
     data = ""
     data += extract_attribute(
         attribute='name',
@@ -146,10 +148,10 @@ def generate_sample_data(
     data += extract_attribute(
         attribute='Sample_Plate',
         logger=logger,
-        sample=sample.run.Data
+        sample=run_data
     )
     data += extract_attribute(
-        attribute='closest_refseq_genus',
+        attribute='reference_genus',
         logger=logger,
         sample=sample.general
     )
@@ -218,35 +220,38 @@ def generate_sample_data(
         attribute='predicted_genes_total',
         logger=logger,
         number=True,
-        sample=sample.prodigal
+        sample=sample.bakta
     )
     data += extract_attribute(
         attribute='predicted_genes_over_3000bp',
         logger=logger,
         number=True,
-        sample=sample.prodigal
+        sample=sample.bakta
     )
     data += extract_attribute(
         attribute='predicted_genes_over_1000bp',
         logger=logger,
         number=True,
-        sample=sample.prodigal,
+        sample=sample.bakta,
     )
     data += extract_attribute(
         attribute='predicted_genes_over_500bp',
         logger=logger,
         number=True,
-        sample=sample.prodigal,
+        sample=sample.bakta,
     )
     data += extract_attribute(
         attribute='predicted_genes_under_500bp',
         logger=logger,
         number=True,
-        sample=sample.prodigal,
+        sample=sample.bakta,
     )
-    data += f"{commit}\t"
     data += f"{datetime.now().strftime('%Y-%m-%d')}\t"
-    data += f"{os.path.split(reference_file_path)[-1]}\t"
+    data += f"{commit}\t"
+    database_version = database_version_from_path(
+        reference_file_path=reference_file_path
+    )
+    data += f'{database_version}\t'
     data += _determine_download_date(
         reference_file_path=reference_file_path
     )
@@ -263,7 +268,7 @@ def write_quality_report(
     reference_file_path: str,
     report_path: str,
     sequence_path: str
-) -> None:
+) -> List[Any]:
     """
     Create a sample quality summary report in TSV format.
 
@@ -280,7 +285,7 @@ def write_quality_report(
         sequence_path (str): The path to the sequence files.
 
     Returns:
-        None
+        List[Any]: The updated metadata list.
     """
     # Use MultiQC to aggregate reports
     multi_qc(

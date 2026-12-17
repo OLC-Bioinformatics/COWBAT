@@ -6,7 +6,6 @@ FastQC functions
 
 # Standard imports
 from concurrent.futures import as_completed, ThreadPoolExecutor
-from glob import glob
 import logging
 import os
 import shutil
@@ -201,19 +200,20 @@ def prepare_fastqc_call(
     if len(fastq_files) == 2:
         fastqc_call = (
             f'{reader} {fastq_files[0]} {fastq_files[1]} | fastqc -q -t '
-            f'{threads} stdin -o {out_dir}'
+            f'{threads} /dev/stdin --outdir {out_dir}'
         )
         fastqc_reads = (
-            f"fastqc {fastq_files[0]} {fastq_files[1]} -q -o {out_dir} -t "
+            f"fastqc {fastq_files[0]} {fastq_files[1]} -q --outdir "
+            f"{out_dir} -t "
             f"{threads}"
         )
     elif len(fastq_files) == 1:
         fastqc_call = (
-            f'{reader} {fastq_files[0]} | fastqc -q -t {threads} stdin -o '
-            f'{out_dir}'
+            f'{reader} {fastq_files[0]} | fastqc -q -t {threads} /dev/stdin '
+            f'--outdir {out_dir}'
         )
         fastqc_reads = (
-            f"fastqc {fastq_files[0]} -q -o {out_dir} -t {threads}"
+            f"fastqc {fastq_files[0]} -q --outdir {out_dir} -t {threads}"
         )
     else:
         fastqc_call = ''
@@ -286,12 +286,17 @@ def process_fastqc_queue() -> None:
         # Get the next item from the queue
         sample, system_call, fastqc_reads, log_file, level, logger = \
             qc_queue.get()
-        output_dir = os.path.join(sample.general.output_directory, 'fastqc')
+        output_dir = os.path.join(
+            sample.general.output_directory, 'fastqc', level
+        )
 
-        try:
-            # Check if the FastQC output HTML file already exists
-            _ = glob(os.path.join(output_dir, '*.html'))[0]
-        except IndexError:
+        fastqc_html = os.path.join(
+            output_dir, f'{sample.name}_fastqc.html'
+        )
+        fastqc_zip = os.path.join(
+            output_dir, f'{sample.name}_fastqc.zip'
+        )
+        if not (os.path.isfile(fastqc_html) and os.path.isfile(fastqc_zip)):
             # If the output file does not exist, create the output directory
             os.makedirs(output_dir, exist_ok=True)
 
@@ -320,9 +325,9 @@ def process_fastqc_queue() -> None:
 def run_fastqc(
     *,  # Enforce keyword arguments
     fastqc_reads: str,
+    level: str,
     log_file: str,
     logger: logging.Logger,
-    level: str,
     output_dir: str,
     sample: CustomBox,
     system_call: str,
@@ -333,9 +338,9 @@ def run_fastqc(
     Args:
         system_call (str): FastQC system call.
         fastqc_reads (str): FastQC reads call.
+        level (str): The level of processing (e.g., 'trimmed', 'merged').
         log_file (str): Path to the log file.
         logger (logging.Logger): Logger for recording errors.
-        level (str): The level of processing (e.g., 'trimmed', 'merged').
         output_dir (str): Output directory.
         sample (CustomBox): Metadata sample object.
 
@@ -349,9 +354,10 @@ def run_fastqc(
 
     # Set the name of the output file
     fastqc_html = os.path.join(output_dir, f'{sample.name}_fastqc.html')
+    fastqc_zip = os.path.join(output_dir, f'{sample.name}_fastqc.zip')
 
     # Only run the system call if the FastQC outputs don't already exist
-    if os.path.isfile(fastqc_html):
+    if os.path.isfile(fastqc_html) and os.path.isfile(fastqc_zip):
         logger.debug(
             'FastQC output already exists for sample: %s, skipping FastQC',
             sample.name

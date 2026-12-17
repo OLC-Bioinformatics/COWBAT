@@ -36,6 +36,12 @@ def read_metadata(*, sample: CustomBox) -> List[CustomBox]:
             # Initialize the metadata categories as CustomBox objects
             for attr, value in json_data.items():
                 if isinstance(value, dict):
+                    if attr == 'general':
+                        value = dict(value)
+                        if 'log_out' not in value and 'logout' in value:
+                            value['log_out'] = value['logout']
+                        if 'log_err' not in value and 'logerr' in value:
+                            value['log_err'] = value['logerr']
                     metadata_obj[attr] = CustomBox(value)
                 else:
                     metadata_obj[attr] = value

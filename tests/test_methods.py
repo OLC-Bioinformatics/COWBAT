@@ -5,6 +5,7 @@ Unit tests for Teacup COWBAT
 """
 
 # Standard imports
+from io import StringIO
 import logging
 import os
 import subprocess
@@ -19,6 +20,9 @@ from cowbat.methods import (
     tilde_expand,
     write_checkpoint
 )
+import pytest
+
+# Local imports
 from cowbat.teacup_version import __version__
 
 
@@ -40,8 +44,23 @@ class TestTeacup:
         cls.error_log_file = 'tests/testdata/test_error_log.log'
         cls.logging_level = 'DEBUG'
         cls.sample_sheet_path = os.path.join(cls.test_dir, 'SampleSheet.csv')
-        cls.error_logger = MagicMock()
+        cls.error_logger = logging.getLogger()
+        cls.error_logger.setLevel(logging.DEBUG)
+        cls.logger = logging.getLogger()
+        cls.logger.setLevel(logging.DEBUG)
         cls.programs = ['python', 'nonexistent_program']
+
+    @pytest.fixture
+    def log_capture(self):
+        """
+        Fixture to capture log messages.
+        """
+        log_stream = StringIO()
+        stream_handler = logging.StreamHandler(log_stream)
+        stream_handler.setLevel(logging.DEBUG)
+        self.logger.addHandler(stream_handler)
+        yield log_stream
+        self.logger.removeHandler(stream_handler)
 
     def test_read_checkpoint_file_exists(self):
         """
@@ -53,7 +72,7 @@ class TestTeacup:
             f.write('step1')
 
         # Call the function and check the result
-        result = read_checkpoint(self.checkpoint_file)
+        result = read_checkpoint(checkpoint_file=self.checkpoint_file)
         assert result == 'step1'
 
         # Clean up the checkpoint file
@@ -69,7 +88,7 @@ class TestTeacup:
             os.remove(self.nonexistent_file)
 
         # Call the function and check the result
-        result = read_checkpoint(self.nonexistent_file)
+        result = read_checkpoint(checkpoint_file=self.nonexistent_file)
         assert result == ''
 
     def test_write_checkpoint(self):
@@ -80,7 +99,10 @@ class TestTeacup:
         step = 'step1'
 
         # Call the function to write the step to the checkpoint file
-        write_checkpoint(self.checkpoint_file, step)
+        write_checkpoint(
+            checkpoint_file=self.checkpoint_file,
+            step=step
+        )
 
         # Verify that the step was written correctly
         with open(self.checkpoint_file, 'r', encoding='utf-8') as f:
@@ -100,7 +122,7 @@ class TestTeacup:
         expected_path = os.path.join(self.home_dir, 'my_dir')
 
         # Call the function and check the result
-        result = tilde_expand(path_with_tilde)
+        result = tilde_expand(path=path_with_tilde)
         assert result == expected_path
 
     def test_tilde_expand_without_tilde(self):
@@ -112,7 +134,7 @@ class TestTeacup:
         expected_path = os.path.abspath(relative_path)
 
         # Call the function and check the result
-        result = tilde_expand(relative_path)
+        result = tilde_expand(path=relative_path)
         assert result == expected_path
 
     def test_initialize_logging_creates_log_files(self):
@@ -122,7 +144,9 @@ class TestTeacup:
         """
         # Call the function to initialize logging
         logger, error_logger = initialize_logging(
-            self.error_log_file, self.log_file, self.logging_level
+            error_log_file=self.error_log_file,
+            log_file=self.log_file,
+            logging_level=self.logging_level
         )
 
         # Check that the log files are created
@@ -143,7 +167,9 @@ class TestTeacup:
         """
         # Call the function to initialize logging
         logger, error_logger = initialize_logging(
-            self.error_log_file, self.log_file, self.logging_level
+            error_log_file=self.error_log_file,
+            log_file=self.log_file,
+            logging_level=self.logging_level
         )
 
         # Write a log message
@@ -151,12 +177,12 @@ class TestTeacup:
         error_logger.error('This is an error message')
 
         # Check that the log messages are written to the log files
-        with open(self.log_file, 'r', encoding='utf-8') as f:
-            log_content = f.read()
+        with open(self.log_file, 'r', encoding='utf-8') as file:
+            log_content = file.read()
             assert 'This is a debug message' in log_content
 
-        with open(self.error_log_file, 'r', encoding='utf-8') as f:
-            error_log_content = f.read()
+        with open(self.error_log_file, 'r', encoding='utf-8') as file:
+            error_log_content = file.read()
             assert 'This is an error message' in error_log_content
 
         # Clean up the log files
@@ -176,8 +202,8 @@ class TestTeacup:
         it is present.
         """
         # Create a mock sample sheet
-        with open(self.sample_sheet_path, 'w', encoding='utf-8') as f:
-            f.write('SampleID,SampleName\n1,Sample1\n2,Sample2')
+        with open(self.sample_sheet_path, 'w', encoding='utf-8') as file:
+            file.write('SampleID,SampleName\n1,Sample1\n2,Sample2')
 
         # Mock the return values of the patched functions
         mock_determine_and_parse_sample_sheet.return_value = {
@@ -188,18 +214,27 @@ class TestTeacup:
         ]
 
         # Call the function
-        metadata = sample_metadata(self.error_logger, [], self.test_dir)
+        metadata = sample_metadata(
+            error_logger=self.error_logger,
+            logger=self.logger,
+            metadata=[],
+            sequence_path=self.test_dir
+        )
 
         # Assertions
         mock_determine_and_parse_sample_sheet.assert_called_once_with(
-            file_path=self.sample_sheet_path
+            file_path=self.sample_sheet_path,
+            logger=self.logger
         )
         mock_process_sample.assert_called_once()
         mock_fastq_mover.assert_called_once_with(
+            logger=self.logger,
             metadata=metadata, path=self.test_dir
         )
         mock_write_metadata_to_file.assert_called_once_with(
-            error_logger=self.error_logger, metadata=metadata
+            error_logger=self.error_logger,
+            logger=self.logger,
+            metadata=metadata
         )
 
         # Clean up the sample sheet
@@ -225,23 +260,33 @@ class TestTeacup:
         ]
 
         # Call the function
-        metadata = sample_metadata(self.error_logger, [], self.test_dir)
+        metadata = sample_metadata(
+            error_logger=self.error_logger,
+            logger=self.logger,
+            metadata=[],
+            sequence_path=self.test_dir
+        )
 
         # Assertions
         mock_basic.assert_called_once_with(
-            commit=__version__, sequence_path=self.test_dir
+            commit=__version__,
+            logger=self.logger,
+            sequence_path=self.test_dir
         )
         mock_fastq_mover.assert_called_once_with(
-            metadata=metadata, path=self.test_dir
+            logger=self.logger,
+            metadata=metadata,
+            path=self.test_dir
         )
         mock_write_metadata_to_file.assert_called_once_with(
-            error_logger=self.error_logger, metadata=metadata
+            error_logger=self.error_logger,
+            logger=self.logger,
+            metadata=metadata
         )
 
     @patch('cowbat.methods.subprocess.run')
-    @patch('cowbat.methods.logging')
     def test_check_programs_all_installed(
-        self, mock_logging, mock_subprocess_run
+        self, mock_subprocess_run, log_capture
     ):
         """
         Test that check_programs correctly identifies all programs as
@@ -251,25 +296,31 @@ class TestTeacup:
         mock_subprocess_run.return_value = MagicMock(returncode=0)
 
         # Call the function
-        result = check_programs(['python'])
+        result = check_programs(
+            logger=self.logger,
+            programs=['python']
+        )
 
         # Assertions
         mock_subprocess_run.assert_called_once_with(
             ['python', '--version'],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            check=True
+            check=False,
+            timeout=5,
         )
-        mock_logging.info.assert_any_call("%s is installed.", 'python')
-        mock_logging.info.assert_any_call(
-            "All required programs are installed."
-        )
-        assert result is None
+
+        # Check the log messages
+        log_capture.seek(0)
+        log_messages = log_capture.getvalue().splitlines()
+        assert any("python is installed (path:" in line for line in log_messages)
+        assert "All required programs are installed." in log_messages
+
+        assert not result
 
     @patch('cowbat.methods.subprocess.run')
-    @patch('cowbat.methods.logging')
     def test_check_programs_some_missing(
-        self, mock_logging, mock_subprocess_run
+        self, mock_subprocess_run, log_capture
     ):
         """
         Test that check_programs correctly identifies some programs as missing.
@@ -283,27 +334,65 @@ class TestTeacup:
         mock_subprocess_run.side_effect = mock_run_side_effect
 
         # Call the function
-        result = check_programs(self.programs)
+        result = check_programs(
+            logger=self.logger,
+            programs=self.programs
+        )
 
         # Assertions
-        mock_logging.info.assert_any_call("%s is installed.", 'python')
-        mock_logging.warning.assert_any_call(
-            "%s is missing.", 'nonexistent_program'
+        mock_subprocess_run.assert_any_call(
+            ['python', '--version'],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+            timeout=5,
         )
-        mock_logging.error.assert_any_call(
-            "The following programs are missing:"
-        )
-        mock_logging.error.assert_any_call('nonexistent_program')
+
+        # Check the log messages
+        log_capture.seek(0)
+        log_messages = log_capture.getvalue().splitlines()
+        assert any("python is installed (path:" in line for line in log_messages)
+        assert "nonexistent_program is missing." in log_messages
+        assert "The following programs are missing:" in log_messages
+        assert "nonexistent_program" in log_messages
+
         assert result == ['nonexistent_program']
 
-    @patch('cowbat.methods.logging')
-    def test_check_programs_no_programs_provided(self, mock_logging):
+    @patch('cowbat.methods.shutil.which', return_value='/usr/bin/docker')
+    @patch('cowbat.methods.subprocess.run')
+    def test_check_programs_requires_compound_command_success(
+        self, mock_subprocess_run, _, log_capture
+    ):
+        """Require Docker Compose itself, not only the Docker executable."""
+        mock_subprocess_run.return_value = MagicMock(returncode=1)
+
+        result = check_programs(
+            logger=self.logger,
+            programs=['docker compose'],
+        )
+
+        assert result == ['docker compose']
+        mock_subprocess_run.assert_called_once_with(
+            ['docker', 'compose', 'version'],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+            timeout=5,
+        )
+
+    def test_check_programs_no_programs_provided(self, log_capture):
         """
         Test that check_programs logs an error when no programs are provided.
         """
         # Call the function
-        result = check_programs([])
+        result = check_programs(
+            logger=self.logger,
+            programs=[]
+        )
 
-        # Assertions
-        mock_logging.error.assert_any_call("No programs provided to check.")
-        assert result is None
+        # Check the log messages
+        log_capture.seek(0)
+        log_messages = log_capture.getvalue().splitlines()
+        assert "No programs provided to check." in log_messages
+
+        assert not result

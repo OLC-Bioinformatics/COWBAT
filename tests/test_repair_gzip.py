@@ -1,14 +1,17 @@
-# tests/test_repair_gzip.py
-
 """
 Unit tests for repairing gzip issues in the Teacup COWBAT pipeline
 """
 
 # Standard imports
-from unittest.mock import patch, MagicMock
+from io import StringIO
+import logging
+from unittest.mock import patch
 
 # Third-party imports
 from olctools.accessoryFunctions.metadata import CustomBox
+import pytest
+
+# Local imports
 from cowbat.repair_gzip import repair_gzip
 
 
@@ -22,6 +25,8 @@ class TestRepairGzip:
         Setup method to initialize any state before tests run.
         """
         cls.log_file = 'tests/testdata/log.txt'
+        cls.logger = logging.getLogger()
+        cls.logger.setLevel(logging.DEBUG)
         cls.metadata = [
             CustomBox({
                 'name': 'sample1',
@@ -37,93 +42,85 @@ class TestRepairGzip:
             })
         ]
 
+    @pytest.fixture
+    def log_capture(self):
+        """
+        Fixture to capture log output.
+        """
+        log_stream = StringIO()
+        stream_handler = logging.StreamHandler(log_stream)
+        stream_handler.setLevel(logging.DEBUG)
+        logger = logging.getLogger()
+        logger.addHandler(stream_handler)
+        yield log_stream
+        logger.removeHandler(stream_handler)
+
     @patch('cowbat.repair_gzip.run_subprocess')
     @patch('cowbat.repair_gzip.write_to_log_file')
-    @patch('logging.info')
-    @patch('logging.debug')
     def test_repair_gzip_success(
-        self, mock_logging_debug, mock_logging_info,
-        mock_write_to_log_file, mock_run_subprocess
+        self, mock_write_to_log_file, mock_run_subprocess, log_capture
     ):
         """
         Test that repair_gzip successfully processes samples.
         """
-        print('Starting test_repair_gzip_success')
         # Mock run_subprocess to simulate successful execution
         mock_run_subprocess.return_value = ('stdout', 'stderr')
 
         # Call the function
-        repair_gzip(self.log_file, self.metadata)
+        repair_gzip(
+            log_file=self.log_file,
+            logger=self.logger,
+            metadata=self.metadata
+        )
+
+        # Get the log messages
+        log_capture.seek(0)
+        log_messages = log_capture.getvalue().splitlines()
 
         # Assertions
-        mock_logging_info.assert_any_call('Fixing BBMap gunzip issue')
-        mock_logging_debug.assert_any_call('Processing sample: %s', 'sample1')
-        mock_logging_debug.assert_any_call(
-            'Running system call for forward read: %s',
-            'gunzip -c sample1_R1_trimmed_corrected.fastq.gz > '
-            'tests/testdata/output/sample1_tmp_R1.fastq && '
-            'gzip -c tests/testdata/output/sample1_tmp_R1.fastq > '
-            'sample1_R1_trimmed_corrected.fastq.gz && '
-            'rm tests/testdata/output/sample1_tmp_R1.fastq'
-        )
-        mock_logging_debug.assert_any_call(
-            'Running system call for reverse read: %s',
-            'gunzip -c sample1_R2_trimmed_corrected.fastq.gz > '
-            'tests/testdata/output/sample1_tmp_R2.fastq && '
-            'gzip -c tests/testdata/output/sample1_tmp_R2.fastq > '
-            'sample1_R2_trimmed_corrected.fastq.gz && '
-            'rm tests/testdata/output/sample1_tmp_R2.fastq'
-        )
+        assert 'Fixing BBMap gunzip issue' in log_messages
+        assert 'Processing sample: sample1' in log_messages
+        assert (
+            'Running system call for forward read: gunzip -c '
+            'sample1_R1_trimmed_corrected.fastq.gz > '
+            'tests/testdata/output/sample1_tmp_R1.fastq && gzip -c '
+            'tests/testdata/output/sample1_tmp_R1.fastq > '
+            'sample1_R1_trimmed_corrected.fastq.gz && rm '
+            'tests/testdata/output/sample1_tmp_R1.fastq'
+        ) in log_messages
+        assert (
+            'Running system call for reverse read: gunzip -c '
+            'sample1_R2_trimmed_corrected.fastq.gz > '
+            'tests/testdata/output/sample1_tmp_R2.fastq && gzip -c '
+            'tests/testdata/output/sample1_tmp_R2.fastq > '
+            'sample1_R2_trimmed_corrected.fastq.gz && rm '
+            'tests/testdata/output/sample1_tmp_R2.fastq'
+        ) in log_messages
+        assert 'Fixing BBMap gunzip issue complete!' in log_messages
         mock_write_to_log_file.assert_called()
         mock_run_subprocess.assert_called()
-        print('Completed test_repair_gzip_success')
 
     @patch('cowbat.repair_gzip.run_subprocess')
     @patch('cowbat.repair_gzip.write_to_log_file')
-    @patch('logging.warning')
-    def test_repair_gzip_no_fastq_files(
-        self, mock_logging_warning,
-        mock_write_to_log_file, mock_run_subprocess
+    def test_repair_gzip_skips_samples_without_fastq_lists(
+        self, mock_write_to_log_file, mock_run_subprocess
     ):
-        """
-        Test that repair_gzip handles missing FASTQ files.
-        """
-        print('Starting test_repair_gzip_no_fastq_files')
-        # Modify metadata to have no FASTQ files
-        self.metadata[0].general.trimmed_corrected_fastq_files = None
+        """Skip samples with missing or malformed FASTQ metadata."""
+        metadata = [
+            CustomBox({'name': 'missing_general'}),
+            CustomBox({
+                'name': 'not_a_list',
+                'general': CustomBox({
+                    'trimmed_corrected_fastq_files': 'reads.fastq.gz'
+                })
+            })
+        ]
 
-        # Call the function
-        repair_gzip(self.log_file, self.metadata)
-
-        # Assertions
-        mock_logging_warning.assert_any_call(
-            'No FASTQ files found for sample: %s', 'sample1'
-        )
-        mock_write_to_log_file.assert_not_called()
-        mock_run_subprocess.assert_not_called()
-        print('Completed test_repair_gzip_no_fastq_files')
-
-    @patch('cowbat.repair_gzip.run_subprocess')
-    @patch('cowbat.repair_gzip.write_to_log_file')
-    @patch('logging.debug')
-    def test_repair_gzip_attribute_error(
-        self, mock_logging_debug, mock_write_to_log_file, mock_run_subprocess
-    ):
-        """
-        Test that repair_gzip handles AttributeError.
-        """
-        print('Starting test_repair_gzip_attribute_error')
-        # Modify metadata to raise AttributeError
-        self.metadata[0].general = MagicMock()
-        self.metadata[0].general.trimmed_corrected_fastq_files.side_effect = (
-            AttributeError('attribute error')
+        repair_gzip(
+            log_file=self.log_file,
+            logger=self.logger,
+            metadata=metadata
         )
 
-        # Call the function
-        repair_gzip(self.log_file, self.metadata)
-
-        # Assertions
-        mock_logging_debug.assert_any_call('Processing sample: %s', 'sample1')
-        mock_write_to_log_file.assert_not_called()
         mock_run_subprocess.assert_not_called()
-        print('Completed test_repair_gzip_attribute_error')
+        mock_write_to_log_file.assert_not_called()

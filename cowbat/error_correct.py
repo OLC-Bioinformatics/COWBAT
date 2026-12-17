@@ -5,10 +5,12 @@ FASTQ error correction
 """
 
 # Standard imports
+import gzip
 import logging
 import os
 from subprocess import CalledProcessError
 from typing import List
+import zlib
 
 # Third-party imports
 from genewrappers.biotools import bbtools
@@ -48,12 +50,23 @@ def error_correction(
             f"{fastq.split('.fastq.gz')[0]}_trimmed_corrected.fastq.gz"
             for fastq in sorted(sample.general.fastq_files)
         ]
-        if os.path.isfile(sample.general.trimmed_corrected_fastq_files[0]):
+        if _corrected_fastq_files_are_valid(
+            fastq_files=sample.general.trimmed_corrected_fastq_files
+        ):
             logger.debug(
                 'Trimmed corrected FASTQ file already exists for sample: %s',
                 sample.name
             )
             continue
+        if any(
+            os.path.exists(fastq_file)
+            for fastq_file in sample.general.trimmed_corrected_fastq_files
+        ):
+            logger.warning(
+                'Existing trimmed corrected FASTQ files are incomplete for '
+                'sample: %s; rerunning error correction',
+                sample.name
+            )
 
         try:
             logger.debug('Running tadpole for sample: %s', sample.name)
@@ -100,3 +113,21 @@ def error_correction(
 
     logger.info('Error correction completed')
     return metadata
+
+
+def _corrected_fastq_files_are_valid(*, fastq_files: List[str]) -> bool:
+    """Return whether every corrected FASTQ exists and has a complete gzip."""
+    if not fastq_files or not all(
+        os.path.isfile(fastq_file) for fastq_file in fastq_files
+    ):
+        return False
+
+    try:
+        for fastq_file in fastq_files:
+            with gzip.open(fastq_file, 'rb') as fastq_handle:
+                while fastq_handle.read(1024 * 1024):
+                    pass
+    except (EOFError, OSError, zlib.error):
+        return False
+
+    return True

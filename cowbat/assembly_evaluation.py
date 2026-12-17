@@ -11,10 +11,13 @@ from glob import glob
 import logging
 import os
 import multiprocessing
-from queue import Queue
+from queue import Queue, Empty
 from typing import List
 
 # Third-party imports
+from olctools.accessoryFunctions.metadata import CustomBox
+
+# Local imports
 from cowbat.bowtie2 import (
     bowtie_build,
     bowtie_run
@@ -32,7 +35,6 @@ from cowbat.quast import (
     parse_quast_report,
     run_quast
 )
-from olctools.accessoryFunctions.metadata import CustomBox
 
 __author__ = 'adamkoziol'
 
@@ -70,9 +72,12 @@ class AssemblyEvaluation:
         self.index_queue = Queue(maxsize=self.threads)
         self.filter_queue = Queue(maxsize=self.threads)
 
-    def main(self) -> None:
+    def main(self) -> List[CustomBox]:
         """
         Run the methods in the correct order.
+
+        Returns:
+            List[CustomBox]: Updated metadata after assembly evaluation.
         """
 
         self.logger.info('Running bowtie2 for assembly evaluation')
@@ -81,18 +86,22 @@ class AssemblyEvaluation:
             logger=self.logger,
             metadata=self.metadata
         )
+        self.logger.debug('Completed bowtie_build')
         self.metadata = bowtie_run(
             log_file=self.log_file,
             logger=self.logger,
             metadata=self.metadata,
             threads=self.threads
         )
+        self.logger.debug('Completed bowtie_run')
+
         self.metadata = indexing(
             index_queue=self.index_queue,
             logger=self.logger,
             metadata=self.metadata,
             threads=self.threads
         )
+        self.logger.debug('Completed indexing')
 
         self.logger.info('Running quast and qualimap for assembly evaluation')
         self.metadata = run_quast(
@@ -141,6 +150,8 @@ class AssemblyEvaluation:
         )
         self.clear()
 
+        self.process_queue()
+
         return self.metadata
 
     def clear(self):
@@ -155,6 +166,23 @@ class AssemblyEvaluation:
                 delattr(sample.qualimap, 'stddev')
             except AttributeError:
                 pass
+
+    def process_queue(self):
+        """
+        Process tasks in the queue.
+        """
+        self.logger.debug("Starting to process the queue.")
+        while True:
+            try:
+                task = self.index_queue.get(timeout=10)
+                self.logger.debug(f"Processing task: {task}")
+                # Process the task
+                self.index_queue.task_done()
+            except Empty:
+                self.logger.debug("Queue is empty, no more tasks to process.")
+                break
+        self.logger.debug("Finished processing the queue.")
+        self.index_queue.join()
 
 
 class Parser:
@@ -214,13 +242,15 @@ class Parser:
         self.associate()
 
         # Evaluate the assemblies
-        AssemblyEvaluation(
+        assembly_eval = AssemblyEvaluation(
             log_file=self.log_file,
             logger=logging.getLogger(),
             metadata=self.metadata,
             sequence_path=self.sequence_path,
             threads=self.threads
         )
+        assembly_eval.main()
+        assembly_eval.process_queue()
 
     def associate(self):
         """
@@ -228,11 +258,13 @@ class Parser:
         """
         # Get the sequences in the sequences folder into a list
         self.strains = [
-            fasta
-            for fasta in sorted(
-                glob(os.path.join(self.assembly_path, '*.fa*')))
-            if '.fastq' not in fasta]
-
+            fasta for fasta in sorted(
+                glob(
+                    os.path.join(self.assembly_path, '*.fa*')
+                )
+            )
+            if '.fastq' not in fasta
+        ]
         for strain in self.strains:
             # Extract the name of the strain from the path and file extension
             strain_name = os.path.split(strain)[1].split('.')[0]
@@ -242,11 +274,13 @@ class Parser:
                 glob(
                     os.path.join(
                         self.fastq_path,
-                        f'{strain_name}*fastq*')))
+                        f'{strain_name}*fastq*'
+                    )
+                )
+            )
 
             # Ensure that fastq files are present for each assembly
-            assert fastq_files, f'Cannot find fastq files for strain {
-                strain_name} '
+            assert fastq_files, f'Cannot find fastq files for {strain_name}'
 
             # Create the metadata object
             metadata = CustomBox()

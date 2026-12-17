@@ -56,6 +56,7 @@ class FastqMover:
 
             # Find any fastq files with the sample name
             fastq_files = self.find_fastq_files(
+                path=self.path,
                 sample_name=sample.name
             )
 
@@ -84,7 +85,12 @@ class FastqMover:
                     )
             sample.general.fastq_files = fastq_files
 
-    def find_fastq_files(self, *, sample_name: str) -> List[str]:
+    @staticmethod
+    def find_fastq_files(
+        *,  # Enforce keyword arguments
+        path: str,
+        sample_name: str
+    ) -> List[str]:
         """
         Find .fastq files for a given sample name.
 
@@ -92,6 +98,7 @@ class FastqMover:
         using a regular expression. It returns the list of fastq file paths.
 
         :param sample_name: Name of the sample.
+        :param path: Path to the directory containing the FASTQ files.
         :return: List of fastq file paths.
         """
         # Compile a regular expression to match all desired patterns
@@ -99,7 +106,7 @@ class FastqMover:
             rf'{re.escape(sample_name)}(_.*|\.|.*)\.(fastq|fq)(\.gz)?$'
         )
         # Find all files in the directory
-        all_files = glob(os.path.join(self.path, '*'))
+        all_files = glob(os.path.join(path, '*'))
         # Filter files using the compiled regular expression
         fastq_files = [
             f for f in all_files if pattern.search(

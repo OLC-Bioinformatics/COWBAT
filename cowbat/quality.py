@@ -10,6 +10,12 @@ import logging
 from typing import List
 
 # Third-party imports
+from olctools.accessoryFunctions.accessoryFunctions import (
+    write_metadata_to_file,
+    CustomBox
+)
+
+# Local imports
 from cowbat.contamination_detection import (
     contamination_finder
 )
@@ -18,9 +24,6 @@ from cowbat.fastqc import fastqc_threader
 from cowbat.quality_trim import trim_quality
 from cowbat.repair_gzip import repair_gzip
 from cowbat.validate_fastq import validate_fastq
-from olctools.accessoryFunctions.accessoryFunctions import (
-    write_metadata_to_file
-)
 
 
 def quality(
@@ -28,11 +31,12 @@ def quality(
     error_logger: logging.Logger,
     log_file: str,
     logger: logging.Logger,
-    metadata: List,
+    metadata: List[CustomBox],
+    reference_file_path: str,
     report_path: str,
     sequence_path: str,
     threads: int
-) -> List:
+) -> List[CustomBox]:
     """
     Run quality checking, trimming, error correction, and contamination
     detection on the samples.
@@ -41,6 +45,7 @@ def quality(
         error_logger (logging.Logger): Logger for error messages.
         log_file (str): Path to the log file.
         metadata (List): List of metadata sample objects.
+        reference_file_path (str): Path to the reference file directory.
         report_path (str): Path to the report directory.
         sequence_path (str): Path to the sequence directory.
         threads (int): Number of threads to use.
@@ -151,6 +156,7 @@ def quality(
 
     # Detect contamination in the reads
     metadata = contamination_finder(
+        database_path=reference_file_path,
         input_path=sequence_path,
         log_file=log_file,
         logger=logger,

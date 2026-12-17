@@ -123,7 +123,6 @@ def bowtie_build(
             logger=logger,
             sample=sample
         )
-
         if not index_files_exist(sample=sample):
             logger.info(
                 "Index files not found for sample %s. Running bowtie2-build",

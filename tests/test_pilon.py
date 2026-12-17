@@ -5,6 +5,7 @@ Unit tests for pilon misassembly fixing functions in the Teacup COWBAT pipeline
 """
 
 # Standard imports
+import logging
 from unittest.mock import patch
 
 # Third-party imports
@@ -32,6 +33,8 @@ class TestPilon:
         Setup method to initialize any state before tests run.
         """
         cls.log_file = 'tests/testdata/log.txt'
+        cls.logger = logging.getLogger()
+        cls.logger.setLevel(logging.DEBUG)
         cls.threads = 4
         cls.sample = CustomBox({
             'name': 'sample1',
@@ -63,13 +66,23 @@ class TestPilon:
         mock_initialize_sample_pilon.return_value = self.sample
         mock_isfile.return_value = False
 
-        updated_metadata = pilon(self.log_file, self.metadata, self.threads)
-        mock_is_valid_pilon_sample.assert_called_once_with(self.sample)
-        mock_initialize_sample_pilon.assert_called_once_with(
-            sample=self.sample, threads=self.threads
+        updated_metadata = pilon(
+            log_file=self.log_file,
+            logger=self.logger,
+            metadata=self.metadata,
+            threads=self.threads
         )
         mock_run_pilon.assert_called_once_with(
-            log_file=self.log_file, sample=self.sample
+            log_file=self.log_file, logger=self.logger, sample=self.sample
+        )
+        assert mock_is_valid_pilon_sample.call_args[1]['logger'] == self.logger
+        assert mock_is_valid_pilon_sample.call_args[1]['sample'] == self.sample
+
+        mock_initialize_sample_pilon.assert_called_once_with(
+            logger=self.logger, sample=self.sample, threads=self.threads
+        )
+        mock_run_pilon.assert_called_once_with(
+            log_file=self.log_file, logger=self.logger, sample=self.sample
         )
         assert updated_metadata == self.metadata
 
@@ -77,20 +90,57 @@ class TestPilon:
         """
         Test the _is_valid_pilon_sample function.
         """
-        assert _is_valid_pilon_sample(self.sample) is True
+        assert _is_valid_pilon_sample(
+            logger=self.logger,
+            sample=self.sample
+        ) is True
 
         invalid_sample = CustomBox({
             'name': 'sample2',
             'general': {'best_assembly_file': 'NA'}
         })
-        assert _is_valid_pilon_sample(invalid_sample) is False
+        assert _is_valid_pilon_sample(
+            logger=self.logger,
+            sample=invalid_sample
+        ) is False
+
+        missing_bam = CustomBox({
+            'name': 'sample3',
+            'general': {
+                'best_assembly_file': 'assembly.fasta',
+                'assembly_file': 'assembly.fasta',
+            },
+        })
+        assert _is_valid_pilon_sample(
+            logger=self.logger,
+            sample=missing_bam
+        ) is False
+
+    @patch('cowbat.pilon.run_subprocess', side_effect=RuntimeError('failed'))
+    def test_execute_pilon_command_logs_runtime_failure(
+        self, mock_run_subprocess
+    ):
+        """Handle a failed Pilon subprocess without propagating it."""
+        self.sample.pilon = CustomBox(cmd='pilon --genome assembly.fasta')
+
+        _execute_pilon_command(
+            log_file=self.log_file,
+            logger=self.logger,
+            sample=self.sample
+        )
+
+        mock_run_subprocess.assert_called_once_with(self.sample.pilon.cmd)
 
     @patch('os.makedirs')
     def test_initialize_sample_pilon(self, mock_makedirs):
         """
         Test the _initialize_sample_pilon function.
         """
-        updated_sample = _initialize_sample_pilon(self.sample, self.threads)
+        updated_sample = _initialize_sample_pilon(
+            logger=self.logger,
+            sample=self.sample,
+            threads=self.threads
+        )
         mock_makedirs.assert_called_once_with(
             'tests/testdata/output/quast/pilon', exist_ok=True
         )
@@ -110,10 +160,14 @@ class TestPilon:
         """
         mock_isfile.return_value = False
 
-        _run_pilon(self.log_file, self.sample)
+        _run_pilon(
+            log_file=self.log_file,
+            logger=self.logger,
+            sample=self.sample
+        )
         mock_isfile.assert_called_once_with(self.sample.general.contigs_file)
         mock_execute_pilon_command.assert_called_once_with(
-            log_file=self.log_file, sample=self.sample
+            log_file=self.log_file, logger=self.logger, sample=self.sample
         )
 
     @patch('cowbat.pilon.run_subprocess')
@@ -126,11 +180,16 @@ class TestPilon:
         """
         mock_run_subprocess.return_value = ('output', 'error')
 
-        _execute_pilon_command(self.log_file, self.sample)
+        _execute_pilon_command(
+            log_file=self.log_file,
+            logger=self.logger,
+            sample=self.sample
+        )
         mock_run_subprocess.assert_called_once_with(self.sample.pilon.cmd)
         mock_log_pilon_output.assert_called_once_with(
             err='error',
             log_file=self.log_file,
+            logger=self.logger,
             out='output',
             sample=self.sample
         )
@@ -143,10 +202,13 @@ class TestPilon:
         _log_pilon_output(
             err='error',
             log_file=self.log_file,
+            logger=self.logger,
             out='output', sample=self.sample
         )
         mock_write_to_log_file.assert_called_once_with(
-            out=f'{self.sample.pilon.cmd}\noutput', err='error',
-            log_file=self.log_file, sample_log=self.sample.general.log_out,
+            out=f'{self.sample.pilon.cmd}\noutput',
+            err='error',
+            log_file=self.log_file,
+            sample_log=self.sample.general.log_out,
             sample_err=self.sample.general.log_err
         )

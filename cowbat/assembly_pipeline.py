@@ -13,6 +13,7 @@ from time import time
 
 # Third-party imports
 from cowbat import fastq_mover
+from cowbat import assembly_evaluation
 from olctools.accessoryFunctions.accessoryFunctions import (
     GenObject,
     make_path,
@@ -22,7 +23,6 @@ from olctools.accessoryFunctions.accessoryFunctions import (
 from olctools.accessoryFunctions import metadataprinter
 
 from genemethods.assemblypipeline import (
-    assembly_evaluation,
     basicAssembly,
     compress,
     ec_typer,

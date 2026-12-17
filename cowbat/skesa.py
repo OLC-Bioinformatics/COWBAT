@@ -76,10 +76,18 @@ class Skesa:
             self.logger.debug("Processing sample: %s", sample.name)
             if not self._initialize_sample_assembly(sample=sample):
                 continue
-
+            self.logger.debug(
+                "Assembly command for sample %s: %s",
+                sample.name, sample.commands.assemble
+            )
+            self.logger.debug(
+                "Checking if assembly file exists for sample: %s: %s",
+                sample.name, os.path.isfile(sample.general.assembly_file)
+            )
             if sample.commands.assemble and not os.path.isfile(
                 sample.general.assembly_file
             ):
+                self.logger.debug("Running SKESA for sample: %s", sample.name)
                 self._run_skesa(sample=sample)
 
     def _initialize_sample_assembly(self, *, sample: CustomBox) -> bool:
@@ -144,11 +152,10 @@ class Skesa:
                     sample.name,
                     sample.commands.assemble)
                 return True
-            else:
-                sample.general.assembly_output = 'NA'
-                sample.general.assembly_fastq = 'NA'
-                sample.general.best_assembly_file = 'NA'
-                return False
+            sample.general.assembly_output = 'NA'
+            sample.general.assembly_fastq = 'NA'
+            sample.general.best_assembly_file = 'NA'
+            return False
         except AttributeError as exc:
             self.logger.error(
                 'AttributeError for sample %s: %s', sample.name, str(exc)
@@ -167,7 +174,9 @@ class Skesa:
             sample: The sample object to run SKESA on.
         """
         self.logger.debug("Running SKESA for sample: %s", sample.name)
+        self.logger.debug("SKESA command: %s", sample.commands.assemble)
         out, err = run_subprocess(sample.commands.assemble)
+        self.logger.debug("SKESA output for sample %s: %s", sample.name, out)
         self._log_skesa_output(sample, out, err)
 
     def _log_skesa_output(self, sample, out, err) -> None:

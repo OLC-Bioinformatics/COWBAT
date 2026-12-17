@@ -7,6 +7,8 @@ Common methods used by the COWBAT pipeline.
 # Standard imports
 import logging
 import os
+import shlex
+import shutil
 import subprocess
 from typing import (
     List,
@@ -255,62 +257,73 @@ def sample_metadata(
 
 
 def check_programs(
-    *,  # Enforce the use of keyword arguments
+    *,  # Enforce keyword arguments
     logger: logging.Logger,
-    programs: List[str] = None
+    programs: List[str] | None = None
 ) -> List[str]:
-    """
-    Check if the required command line programs are installed.
+    """Check presence of required command line programs.
+
+    This revised implementation uses shutil.which to locate executables on
+    PATH rather than relying on exit codes from --version/-h invocations.
+    Some tools (e.g. bwa) emit usage and exit non‑zero when called with
+    --version or no arguments, which caused false negatives previously.
 
     Args:
-        logger (logging.Logger): Logger for recording information.
-        programs (List[str]): List of program names to check. Defaults to None.
+        logger: Logger for recording information.
+        programs: List of program names to check.
 
     Returns:
-        List[str]: List of missing programs.
+        List of missing program names.
     """
     if not programs:
-        logger.error("No programs provided to check.")
+        logger.error('No programs provided to check.')
         return []
 
-    missing_programs = []
-
+    missing: List[str] = []
     for program in programs:
-        try:
-            # Attempt to run the program with a simple command to check if it
-            # is installed
-            subprocess.run(
-                [program, '--version'],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                check=True
-            )
-            logger.debug("%s is installed.", program)
-        except subprocess.CalledProcessError:
+        command = shlex.split(program)
+        path = shutil.which(command[0]) if command else None
+        if path is None:
+            logger.warning('%s is missing.', program)
+            missing.append(program)
+            continue
+
+        # Compound tools such as `docker compose` need a successful subcommand
+        # probe; finding only the top-level executable is not sufficient.
+        probes = (
+            [command + ['version']]
+            if len(command) > 1
+            else [[program, '--version'], [program, '-h']]
+        )
+        available = len(command) == 1
+        for cmd in probes:
             try:
-                # Attempt to run the program with a different command
-                subprocess.run(
-                    [program, '-h'],
+                result = subprocess.run(
+                    cmd,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
-                    check=True
+                    check=False,
+                    timeout=5
                 )
-                logger.debug("%s is installed.", program)
-            except subprocess.CalledProcessError:
-                logger.warning("%s is missing.", program)
-                missing_programs.append(program)
-        except FileNotFoundError:
-            logger.warning("%s is missing.", program)
-            missing_programs.append(program)
+                if len(command) == 1 or result.returncode == 0:
+                    available = True
+                    break
+            except (OSError, subprocess.SubprocessError):  # narrowed
+                continue
 
-    if missing_programs:
-        logger.error("The following programs are missing:")
-        for program in missing_programs:
+        if not available:
+            logger.warning('%s is missing.', program)
+            missing.append(program)
+            continue
+        logger.debug('%s is installed (path: %s).', program, path)
+
+    if missing:
+        logger.error('The following programs are missing:')
+        for program in missing:
             logger.error(program)
-        return missing_programs
-
-    logger.info("All required programs are installed.")
-    return []
+    else:
+        logger.info('All required programs are installed.')
+    return missing
 
 
 def write_to_log_files(

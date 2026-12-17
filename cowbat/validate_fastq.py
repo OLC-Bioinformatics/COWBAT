@@ -80,6 +80,14 @@ def validate_fastq(
                 logger=logger,
                 sample=sample
             )
+        finally:
+            # Ensure handle_validation_error is called for any other exceptions
+            if 'exc' in locals():
+                handle_validation_error(
+                    log_file=log_file,
+                    logger=logger,
+                    sample=sample
+                )
 
     # Write the updated metadata to a file
     logger.debug('Writing updated metadata to file')
@@ -108,7 +116,7 @@ def validate_file_size(
         bool: True if the file size is valid, False otherwise.
     """
     logger.debug('Validating file size for sample: %s', sample.name)
-
+    logger.debug('FASTQ files for sample: %s', sample.general.fastq_files)
     # Get the size of the first FASTQ file
     fastq_file = sample.general.fastq_files[0]
     size = os.path.getsize(fastq_file)

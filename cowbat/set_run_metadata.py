@@ -443,6 +443,15 @@ def populate_metadata(
 
     # Update samples (if required)
     if previous_metadata:
+        sample_data = _sample_sheet_data_row(
+            data=data,
+            sample_number=sample_number,
+        )
+        if sample_data is not None:
+            if not previous_metadata.key_exists('run'):
+                previous_metadata.run = CustomBox()
+            previous_metadata.run.Data = sample_data
+            previous_metadata.run.SampleNumber = sample_number
         samples.append(previous_metadata)
         logger.info("Updated samples with previous metadata")
     # Otherwise, create new metadata using the appropriate method based on if
@@ -471,6 +480,27 @@ def populate_metadata(
                 )
             )
     return samples
+
+
+def _sample_sheet_data_row(
+    *,
+    data: Dict[str, Any],
+    sample_number: int | None,
+) -> Dict[str, Any] | None:
+    """Return the sample-specific row from a parsed sequencing sheet."""
+    if not data or sample_number is None:
+        return None
+
+    for key in ('Data', 'Cloud_Data', 'BCLConvert_Data'):
+        rows = data.get(key)
+        if isinstance(rows, list) and rows:
+            if not 0 <= sample_number < len(rows):
+                raise IndexError(
+                    f'Sample row {sample_number} is outside {key} '
+                    f'({len(rows)} rows)'
+                )
+            return rows[sample_number]
+    return None
 
 
 def basic_metadata_populate(
@@ -532,7 +562,7 @@ def basic_metadata_populate(
         logger.debug("Linked FASTQ file: %s", fastq)
 
     # Add the log locations to the metadata object
-    metadata.general.logout = os.path.join(
+    metadata.general.log_out = os.path.join(
         sequence_path, metadata.name, f'{metadata.name}_log_out.txt'
     )
     metadata.general.log_err = os.path.join(
@@ -630,14 +660,13 @@ def sample_sheet_metadata_populate(
         strain_metadata.run[key] = value if value else "NA"
         logger.debug("Set run.%s = %s", key, value if value else "NA")
 
-    # Adjust the run.Data attribute to be the first element in the list
-    try:
-        if isinstance(strain_metadata.run.Data, list):
-            strain_metadata.run.Data = strain_metadata.run.Data[0]
-    # For NextSeq
-    except AttributeError:
-        if isinstance(strain_metadata.run.Cloud_Data, list):
-            strain_metadata.run.Data = strain_metadata.run.Cloud_Data[0]
+    # Store only this sample's row, not the first row for every sample.
+    sample_data = _sample_sheet_data_row(
+        data=data,
+        sample_number=sample_number,
+    )
+    if sample_data is not None:
+        strain_metadata.run.Data = sample_data
 
     # Add the sample number
     strain_metadata.run.SampleNumber = sample_number

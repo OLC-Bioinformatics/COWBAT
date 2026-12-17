@@ -5,7 +5,11 @@ Unit tests for insert size estimation functions in the Teacup COWBAT pipeline
 """
 
 # Standard imports
-from unittest.mock import patch, mock_open
+import logging
+from unittest.mock import (
+    mock_open,
+    patch
+)
 
 # Third-party imports
 from olctools.accessoryFunctions.metadata import CustomBox
@@ -22,6 +26,8 @@ class TestInsertSize:
         """
         Setup method to initialize any state before tests run.
         """
+        cls.logger = logging.getLogger()
+        cls.logger.setLevel(logging.DEBUG)
         cls.sample = CustomBox({
             'name': 'sample1',
             'quast': {
@@ -48,10 +54,17 @@ class TestInsertSize:
         mock_initialize_sample_attributes.return_value = self.sample
         mock_parse_reads_stats_file.return_value = self.sample
 
-        updated_metadata = insert_size.extract_insert_size(self.metadata)
+        updated_metadata = insert_size.extract_insert_size(
+            logger=self.logger,
+            metadata=self.metadata
+        )
         mock_isfile.assert_called_once_with(self.sample.quast.reads_stats_file)
-        mock_initialize_sample_attributes.assert_called_once_with(self.sample)
-        mock_parse_reads_stats_file.assert_called_once_with(self.sample)
+        mock_initialize_sample_attributes.assert_called_once_with(
+            sample=self.sample
+        )
+        mock_parse_reads_stats_file.assert_called_once_with(
+            sample=self.sample
+        )
         assert updated_metadata == self.metadata
 
     @patch('os.path.isfile')
@@ -62,7 +75,10 @@ class TestInsertSize:
         """
         mock_isfile.return_value = False
 
-        updated_metadata = insert_size.extract_insert_size(self.metadata)
+        updated_metadata = insert_size.extract_insert_size(
+            logger=self.logger,
+            metadata=self.metadata
+        )
         mock_isfile.assert_called_once_with(self.sample.quast.reads_stats_file)
         assert self.sample.quast.insert_mean == 'ND'
         assert self.sample.quast.insert_std == 'ND'
@@ -72,7 +88,9 @@ class TestInsertSize:
         """
         Test the initialize_sample_attributes function.
         """
-        updated_sample = insert_size.initialize_sample_attributes(self.sample)
+        updated_sample = insert_size.initialize_sample_attributes(
+            sample=self.sample
+        )
         assert updated_sample.quast.total_reads == 0
         assert updated_sample.quast.insert_mean == []
         assert updated_sample.quast.insert_std == []
@@ -96,13 +114,17 @@ class TestInsertSize:
         """
         mock_extract_insert_size_distribution.return_value = self.sample
 
-        updated_sample = insert_size.parse_reads_stats_file(self.sample)
+        updated_sample = insert_size.parse_reads_stats_file(
+            sample=self.sample
+        )
         mock_open_instance.assert_called_once_with(
             self.sample.quast.reads_stats_file, 'r', encoding='utf-8'
         )
         assert updated_sample.quast.total_reads == 226102
         mock_extract_insert_size_distribution.assert_called_once_with(
-            mock_open_instance(), self.sample, 226102
+            current_reads=226102,
+            read_stats=mock_open_instance(),
+            sample=self.sample
         )
 
     @patch(
@@ -116,7 +138,9 @@ class TestInsertSize:
         read_stats = mock_open_instance()
         current_reads = 226102
         updated_sample = insert_size.extract_insert_size_distribution(
-            read_stats, self.sample, current_reads
+            current_reads=current_reads,
+            read_stats=read_stats,
+            sample=self.sample
         )
         assert updated_sample.quast.insert_mean == [487.88]
         assert updated_sample.quast.insert_std == [246.14]
@@ -132,8 +156,49 @@ class TestInsertSize:
         self.sample.quast.total_reads = 226102
 
         updated_metadata = insert_size.calculate_weighted_insert_size(
-            self.metadata
+            logger=self.logger,
+            metadata=self.metadata
         )
         assert self.sample.quast.mean_insert == 487.88
         assert self.sample.quast.std_insert == 246.14
         assert updated_metadata == self.metadata
+
+    def test_calculate_weighted_insert_size_without_measurements(self):
+        """Report unavailable insert metrics as ND, not fabricated zeros."""
+        sample = CustomBox({
+            'name': 'sample_without_stats',
+            'quast': {
+                'insert_mean': [],
+                'insert_std': [],
+                'read_blocks': [],
+                'total_reads': 0,
+            },
+        })
+
+        insert_size.calculate_weighted_insert_size(
+            logger=self.logger,
+            metadata=[sample],
+        )
+
+        assert sample.quast.mean_insert == 'ND'
+        assert sample.quast.std_insert == 'ND'
+
+    def test_calculate_weighted_insert_size_with_zero_denominator(self):
+        """Avoid dividing by zero when parsed read blocks have no total."""
+        sample = CustomBox({
+            'name': 'sample_without_total',
+            'quast': {
+                'insert_mean': [250],
+                'insert_std': [20],
+                'read_blocks': [10],
+                'total_reads': 0,
+            },
+        })
+
+        insert_size.calculate_weighted_insert_size(
+            logger=self.logger,
+            metadata=[sample],
+        )
+
+        assert sample.quast.mean_insert == 'ND'
+        assert sample.quast.std_insert == 'ND'

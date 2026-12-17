@@ -66,12 +66,24 @@ def trim_quality(
 
         # Set minlength parameter based on read length, default to 50
         try:
-            lesser_length = min(
-                int(sample.run.Reads.forward_read_length),
-                int(sample.run.Reads.reverse_read_length)
-            )
-        except ValueError:
-            lesser_length = int(sample.run.Reads.forward_read_length)
+            raw_forward_length = sample.run.forward_length
+            raw_reverse_length = sample.run.reverse_length
+        except AttributeError:
+            raw_forward_length = sample.run.Reads.forward_read_length
+            raw_reverse_length = sample.run.Reads.reverse_read_length
+        try:
+            forward_length = int(raw_forward_length)
+        except (TypeError, ValueError):
+            forward_length = 50
+        try:
+            reverse_length = int(raw_reverse_length)
+        except (TypeError, ValueError):
+            reverse_length = 0
+        valid_lengths = [
+            length for length in (forward_length, reverse_length)
+            if length > 0
+        ]
+        lesser_length = min(valid_lengths) if valid_lengths else 50
         min_len = 50 if lesser_length >= 50 else lesser_length
 
         # Initialize variable to store the number of bases to trim

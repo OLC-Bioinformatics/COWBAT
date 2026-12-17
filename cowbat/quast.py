@@ -8,8 +8,9 @@ and Qualimap.
 # Standard imports
 import logging
 import os
+import sys
 from concurrent.futures import ThreadPoolExecutor
-from queue import Queue
+from queue import Queue, Empty
 from typing import List
 from io import StringIO
 
@@ -18,8 +19,11 @@ from Bio.Sequencing.Applications import SamtoolsIndexCommandline
 from olctools.accessoryFunctions.accessoryFunctions import (
     run_subprocess,
     write_to_log_file,
-    log_str
 )
+try:
+    from olctools.accessoryFunctions.accessoryFunctions import logstr as log_str
+except ImportError:
+    from olctools.accessoryFunctions.accessoryFunctions import log_str
 from olctools.accessoryFunctions.metadata import CustomBox
 
 __author__ = 'adamkoziol'
@@ -66,7 +70,8 @@ def indexing(
     with ThreadPoolExecutor(max_workers=threads) as executor:
         # Submit the index method to the executor
         for _ in range(threads):
-            executor.submit(index, index_queue)
+            logger.debug("Starting worker thread %d", _)
+            executor.submit(index, index_queue, logger)
 
         # Enqueue tasks
         for sample in metadata:
@@ -84,58 +89,75 @@ def indexing(
             index_queue.put((sample, bam_index))
 
         # Add sentinel values to the queue to signal the threads to exit
+        logger.debug("Adding sentinel values to the queue.")
         for _ in range(threads):
             index_queue.put(None)
 
         # Wait for all tasks to be completed
+        logger.debug("Waiting for all tasks to be completed.")
         index_queue.join()
+        logger.debug("All tasks have been completed.")
 
     return metadata
 
 
-def index(index_queue: Queue) -> None:
+def index(index_queue: Queue, logger: logging.Logger) -> None:
     """
     Worker method to process the indexing tasks.
 
     Args:
         index_queue (Queue): Queue instance for managing indexing tasks.
+        logger (logging.Logger): Logger for recording information.
     """
     while True:
+        logger.debug("Waiting to get a task from the queue.")
         task = index_queue.get()
         if task is None:
             # Sentinel value encountered, exit the loop
+            logger.debug("Sentinel value encountered, exiting the loop.")
             index_queue.task_done()
             break
 
         sample, bam_index = task
+        logger.debug(f"Processing indexing task for sample: {sample.name}")
 
-        # Only make the call if the .bai file doesn't already exist
-        if os.path.isfile(sample.quast.sorted_bai):
-            index_queue.task_done()
-            continue
-
-        # Use StringIO streams to handle output
-        stdout, stderr = map(
-            StringIO, bam_index(cwd=sample.quast.output_dir)
-        )
-        if stdout.getvalue() or stderr.getvalue():
-            # Set the name of the samtools log file
-            samtools_log = os.path.join(
-                sample.quast.output_dir,
-                'indexing_samtools_bam_index.log'
-            )
-
-            # Write the standard error to log
-            with open(samtools_log, 'a+', encoding='utf-8') as log:
-                log.writelines(
-                    log_str(
-                        bam_index,
-                        stderr.getvalue(),
-                        stdout.getvalue()
-                    )
+        try:
+            # Only make the call if the .bai file doesn't already exist
+            if os.path.isfile(sample.quast.sorted_bai):
+                logger.debug(
+                    f"Index file already exists for sample: {sample.name}"
                 )
-        stderr.close()
-        index_queue.task_done()
+                index_queue.task_done()
+                continue
+
+            # Use StringIO streams to handle output
+            stdout, stderr = map(
+                StringIO, bam_index(cwd=sample.quast.output_dir)
+            )
+            if stdout.getvalue() or stderr.getvalue():
+                # Set the name of the samtools log file
+                samtools_log = os.path.join(
+                    sample.quast.output_dir,
+                    'indexing_samtools_bam_index.log'
+                )
+
+                # Write the standard error to log
+                with open(samtools_log, 'a+', encoding='utf-8') as log:
+                    log.writelines(
+                        log_str(
+                            bam_index,
+                            stderr.getvalue(),
+                            stdout.getvalue()
+                        )
+                    )
+            stderr.close()
+        except Exception as e:
+            logger.error(
+                f"Error processing indexing task for sample {sample.name}: {e}"
+            )
+        finally:
+            index_queue.task_done()
+            logger.debug(f"Task done for sample: {sample.name}")
 
 
 def run_quast(
@@ -231,7 +253,11 @@ def prepare_quast_command(
     sample.quast.cmd += (
         f' --ref-bam {sample.quast.sorted_bam} -t {threads} '
         f'--k-mer-stats --circos --rna-finding '
-        f'--conserved-genes-finding -o {sample.quast.output_dir} '
+    )
+    if sys.version_info < (3, 11):
+        sample.quast.cmd += '--conserved-genes-finding '
+    sample.quast.cmd += (
+        f'-o {sample.quast.output_dir} '
         f'--debug {sample.general.assembly_file} --threads {threads}'
     )
     logger.debug("Constructed quast command: %s", sample.quast.cmd)
@@ -426,7 +452,7 @@ def _remove_large_files(
     sample: CustomBox
 ) -> None:
     """
-    Remove large files that do not have .err or .html extensions.
+    Remove large files that do not have .err, .tsv,  or .html extensions.
 
     Args:
         file_path (str): The absolute path of the file.
@@ -436,9 +462,10 @@ def _remove_large_files(
     """
     try:
         if (
-            os.path.getsize(file_path) > 100000
+            os.path.getsize(file_path) > 5242880
             and '_sorted.bam' not in quast_file
             and '.err' not in quast_file
+            and '.tsv' not in quast_file
             and '.html' not in quast_file
         ):
             logger.info(

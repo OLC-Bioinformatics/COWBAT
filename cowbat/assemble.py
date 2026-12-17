@@ -9,14 +9,15 @@ import logging
 from typing import List
 
 # Third-party imports
-from cowbat.assembly_evaluation import AssemblyEvaluation
-from cowbat.bakta import bakta
-from cowbat.prodigal import Prodigal
-from cowbat.skesa import Skesa
 from olctools.accessoryFunctions.accessoryFunctions import (
     write_metadata_to_file
 )
 from olctools.accessoryFunctions.metadata import CustomBox
+
+# Local imports
+from cowbat.assembly_evaluation import AssemblyEvaluation
+from cowbat.bakta import bakta
+from cowbat.skesa import Skesa
 
 __author__ = 'adamkoziol'
 
@@ -57,6 +58,7 @@ def assemble(
             analyses.
     """
     try:
+        logger.debug("Starting genome assembly with SKESA")
         # Assemble genomes
         assembly = Skesa(
             log_file=log_file,
@@ -68,6 +70,7 @@ def assemble(
         )
         metadata = assembly.main()
 
+        logger.debug("Writing metadata to file after SKESA assembly")
         # Write the metadata to file
         write_metadata_to_file(
             error_logger=error_logger,
@@ -75,6 +78,7 @@ def assemble(
             metadata=metadata
         )
 
+        logger.debug("Starting assembly evaluation with AssemblyEvaluation")
         # Calculate assembly metrics on raw assemblies
         qual = AssemblyEvaluation(
             log_file=log_file,
@@ -85,6 +89,7 @@ def assemble(
         )
         metadata = qual.main()
 
+        logger.debug("Writing metadata to file after assembly evaluation")
         # Write the metadata to file
         write_metadata_to_file(
             error_logger=error_logger,
@@ -92,30 +97,17 @@ def assemble(
             metadata=metadata
         )
 
-        # ORF detection
-        prod = Prodigal(
-            log_file=log_file,
-            logger=logger,
-            metadata=metadata
-        )
-        metadata = prod.main()
-
-        # Write the metadata to file
-        write_metadata_to_file(
-            error_logger=error_logger,
-            logger=logger,
-            metadata=metadata
-        )
-
+        logger.debug("Starting Bakta analyses")
         # Run Bakta analyses
         metadata = bakta(
             log_file=log_file,
             logger=logger,
             metadata=metadata,
             reference_file_path=reference_file_path,
-            sequence_path=sequence_path
+            sequence_path=sequence_path,
         )
 
+        logger.debug("Writing metadata to file after Bakta analyses")
         # Write the metadata to file
         write_metadata_to_file(
             error_logger=error_logger,

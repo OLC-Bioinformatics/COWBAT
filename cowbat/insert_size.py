@@ -179,26 +179,23 @@ def calculate_weighted_insert_size(
     for sample in metadata:
         logger.debug("Processing sample: %s", sample.name)
 
+        if (
+            sample.quast.insert_mean == 'ND'
+            or not sample.quast.read_blocks
+            or sample.quast.total_reads <= 0
+        ):
+            sample.quast.mean_insert = 'ND'
+            sample.quast.std_insert = 'ND'
+            logger.warning(
+                "No insert-size measurements found for sample %s",
+                sample.name,
+            )
+            continue
+
         # Initialize attributes to store the calculated weighted mean and
         # standard deviation of insert sizes
         sample.quast.mean_insert = float()
         sample.quast.std_insert = float()
-
-        # Guard statement to check if insert_mean is 'ND'
-        if sample.quast.insert_mean == 'ND':
-            logger.warning(
-                "Insert mean is 'ND' for sample %s, skipping",
-                sample.name
-            )
-            continue
-
-        # Guard statement to check if read_blocks is empty
-        if not sample.quast.read_blocks:
-            logger.warning(
-                "No read blocks found for sample %s, skipping",
-                sample.name
-            )
-            continue
 
         # Iterate through all the read blocks present in the sample
         for i, read_block in enumerate(sample.quast.read_blocks):

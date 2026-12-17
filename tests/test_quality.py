@@ -5,10 +5,13 @@ Unit tests for quality checking functions in the Teacup COWBAT pipeline
 """
 
 # Standard imports
+import logging
 from unittest.mock import patch, MagicMock
 
 # Third-party imports
 from olctools.accessoryFunctions.metadata import CustomBox
+
+# Local imports
 from cowbat.quality import quality
 
 
@@ -22,6 +25,9 @@ class TestQuality:
         Setup method to initialize any state before tests run.
         """
         cls.log_file = 'tests/testdata/log.txt'
+        cls.logger = logging.getLogger()
+        cls.logger.setLevel(logging.DEBUG)
+        cls.reference_file_path = 'tests/testdata/reference'
         cls.report_path = 'tests/testdata/report'
         cls.sequence_path = 'tests/testdata/sequence'
         cls.threads = 4
@@ -62,7 +68,6 @@ class TestQuality:
         """
         Test that quality function successfully processes samples.
         """
-        print('Starting test_quality_success')
         # Mock the return values of the functions
         mock_validate_fastq.return_value = self.metadata
         mock_trim_quality.return_value = self.metadata
@@ -74,7 +79,9 @@ class TestQuality:
         result = quality(
             error_logger=self.error_logger,
             log_file=self.log_file,
+            logger=self.logger,
             metadata=self.metadata,
+            reference_file_path=self.reference_file_path,
             report_path=self.report_path,
             sequence_path=self.sequence_path,
             threads=self.threads
@@ -82,27 +89,39 @@ class TestQuality:
 
         # Assertions
         mock_validate_fastq.assert_called_once_with(
-            metadata=self.metadata, log_file=self.log_file
+            error_logger=self.error_logger,
+            log_file=self.log_file,
+            logger=self.logger,
+            metadata=self.metadata
         )
         mock_write_metadata_to_file.assert_called()
         mock_fastqc_threader.assert_called()
         mock_trim_quality.assert_called_once_with(
-            log_file=self.log_file, metadata=self.metadata
+            log_file=self.log_file,
+            logger=self.logger,
+            metadata=self.metadata
         )
         mock_error_correction.assert_called_once_with(
-            log_file=self.log_file, metadata=self.metadata,
+            log_file=self.log_file,
+            logger=self.logger,
+            metadata=self.metadata,
             threads=self.threads
         )
         mock_repair_gzip.assert_called_once_with(
-            log_file=self.log_file, metadata=self.metadata
+            log_file=self.log_file,
+            logger=self.logger,
+            metadata=self.metadata
         )
         mock_contamination_finder.assert_called_once_with(
-            input_path=self.sequence_path, log_file=self.log_file,
-            metadata=self.metadata, report_path=self.report_path,
+            database_path=self.reference_file_path,
+            input_path=self.sequence_path,
+            log_file=self.log_file,
+            logger=self.logger,
+            metadata=self.metadata,
+            report_path=self.report_path,
             threads=self.threads
         )
         assert result == self.metadata
-        print('Completed test_quality_success')
 
     @patch('cowbat.quality.write_metadata_to_file')
     @patch('cowbat.quality.contamination_finder')
@@ -120,7 +139,6 @@ class TestQuality:
         """
         Test that quality function handles failures.
         """
-        print('Starting test_quality_failure')
         # Mock the return values of the functions to simulate failure
         mock_validate_fastq.return_value = self.metadata
         mock_trim_quality.return_value = self.metadata
@@ -132,7 +150,9 @@ class TestQuality:
         result = quality(
             error_logger=self.error_logger,
             log_file=self.log_file,
+            logger=self.logger,
             metadata=self.metadata,
+            reference_file_path=self.reference_file_path,
             report_path=self.report_path,
             sequence_path=self.sequence_path,
             threads=self.threads
@@ -140,24 +160,36 @@ class TestQuality:
 
         # Assertions
         mock_validate_fastq.assert_called_once_with(
-            metadata=self.metadata, log_file=self.log_file
+            error_logger=self.error_logger,
+            log_file=self.log_file,
+            logger=self.logger,
+            metadata=self.metadata
         )
         mock_write_metadata_to_file.assert_called()
         mock_fastqc_threader.assert_called()
         mock_trim_quality.assert_called_once_with(
-            log_file=self.log_file, metadata=self.metadata
+            log_file=self.log_file,
+            logger=self.logger,
+            metadata=self.metadata
         )
         mock_error_correction.assert_called_once_with(
-            log_file=self.log_file, metadata=self.metadata,
+            log_file=self.log_file,
+            logger=self.logger,
+            metadata=self.metadata,
             threads=self.threads
         )
         mock_repair_gzip.assert_called_once_with(
-            log_file=self.log_file, metadata=self.metadata
+            log_file=self.log_file,
+            logger=self.logger,
+            metadata=self.metadata
         )
         mock_contamination_finder.assert_called_once_with(
-            input_path=self.sequence_path, log_file=self.log_file,
-            metadata=self.metadata, report_path=self.report_path,
+            database_path=self.reference_file_path,
+            input_path=self.sequence_path,
+            log_file=self.log_file,
+            logger=self.logger,
+            metadata=self.metadata,
+            report_path=self.report_path,
             threads=self.threads
         )
         assert result == self.metadata
-        print('Completed test_quality_failure')

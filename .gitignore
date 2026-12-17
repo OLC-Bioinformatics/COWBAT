@@ -104,3 +104,11 @@ ENV/
 
 # Test data
 tests/testdata/
+
+# Local analysis and coverage artifacts
+/coverage.json
+/fake_log
+/gene_db_path_filtered/
+/log_file
+/sample1_log_err.txt
+/sample1_log_out.txt

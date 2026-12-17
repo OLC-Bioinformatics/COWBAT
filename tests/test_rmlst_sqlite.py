@@ -5,7 +5,6 @@ Unit tests for rMLST SQLite functions in the Teacup COWBAT pipeline
 # Standard imports
 import logging
 import os
-import sqlite3
 from unittest.mock import (
     MagicMock,
     patch,
@@ -27,7 +26,7 @@ from cowbat.rmlst_sqlite import (
 )
 
 
-class TestRMLSTSQLite:
+class TestSQLite:
     """
     Unit tests for Teacup COWBAT rMLST SQLite functions
     """
@@ -61,9 +60,20 @@ class TestRMLSTSQLite:
 
     @patch('os.path.isfile')
     @patch('cowbat.rmlst_sqlite.create_sqlite_database')
-    @patch('builtins.open', new_callable=mock_open, read_data='rST,genus,species,BACT1,BACT2\n1,genus1,species1,allele1,allele2\n')
+    @patch(
+        'builtins.open',
+        new_callable=mock_open,
+        read_data='rST,genus,species,BACT1,BACT2\n1,genus1,species1,allele1,'
+        'allele2\n'
+    )
     @patch('sqlite3.connect')
-    def test_sqlite_database(self, mock_connect, mock_open, mock_create_db, mock_isfile):
+    def test_sqlite_database(
+        self,
+        mock_connect,
+        _,
+        mock_create_db,
+        mock_isfile
+    ):
         """
         Test the _sqlite_database function.
         """
@@ -101,10 +111,15 @@ class TestRMLSTSQLite:
     @patch('cowbat.rmlst_sqlite.get_db_columns')
     @patch('cowbat.rmlst_sqlite.define_output_columns')
     @patch('os.path.isfile')
-    @patch('builtins.open', new_callable=mock_open, read_data='rST,genus,species,BACT1,BACT2\n1,genus1,species1,allele1,allele2\n')
+    @patch(
+        'builtins.open',
+        new_callable=mock_open,
+        read_data='rST,genus,species,BACT1,BACT2\n1,genus1,species1,allele1,'
+        'allele2\n'
+    )
     def test_get_rmlst_profiles(
         self,
-        mock_open,
+        _,
         mock_isfile,
         mock_define_columns,
         mock_get_columns
@@ -120,7 +135,8 @@ class TestRMLSTSQLite:
             'Strain', 'Genus', 'rMLST_genus', 'species', 'BACT1', 'BACT2'
         ]
 
-        # Mock the cursor's fetchall method to return the expected column information
+        # Mock the cursor's fetchall method to return the expected column
+        # information
         self.cursor.fetchall.return_value = [
             (0, 'rST', 'TEXT', 0, None, 0),
             (1, 'genus', 'TEXT', 0, None, 0),
@@ -198,7 +214,7 @@ class TestRMLSTSQLite:
         assert matches[0]['percent'] == 100.0
 
     @patch('builtins.open', new_callable=mock_open)
-    def test_write_matching_profiles(self, mock_open):
+    def test_write_matching_profiles(self, mock_open_fix):
         """
         Test the _write_matching_profiles function.
         """
@@ -218,11 +234,11 @@ class TestRMLSTSQLite:
         _write_matching_profiles(
             matches=matches,
             bact_columns=bact_columns,
-            report=mock_open(),
+            report=mock_open_fix(),
             sample=self.sample,
             logger=self.logger
         )
-        mock_open().write.assert_any_call(
+        mock_open_fix().write.assert_any_call(
             'sample1\ttest_genus\tgenus1\tspecies1\t\t\t\t\t\t'
             'match1\t2\tallele1\tallele2\n'
         )

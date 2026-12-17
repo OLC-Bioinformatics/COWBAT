@@ -11,9 +11,12 @@ from unittest.mock import call, patch, MagicMock, mock_open
 from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
 from olctools.accessoryFunctions.metadata import CustomBox
+import pytest
 
 # Local imports
 from cowbat.rmlst import (
+    _create_and_run_kma_gene_command,
+    _create_and_run_kma_index,
     _create_and_run_kma_sub_index,
     _create_kma_sub_command,
     _create_sub_databases,
@@ -137,14 +140,8 @@ class TestRMLST:
         mock_connect.return_value.close.assert_called_once()
         assert updated_metadata == self.metadata
 
-    @patch('os.path.isfile')
-    @patch(
-        'builtins.open',
-        new_callable=mock_open,
-        read_data='header\nBACT000001_5776\t63672\t12\t1674\t100.00\t100.00'
-        '\t100.00\t100.00\t38.14\t63633.45\t1.0e-26\n'
-    )
     @patch('cowbat.rmlst._update_report')
+    @patch('cowbat.rmlst._gene_specific_rmlst_database')
     @patch('cowbat.rmlst._identify_unmapped_genes')
     @patch('cowbat.rmlst._run_kma_command')
     @patch('cowbat.rmlst._set_metadata_attributes')
@@ -153,16 +150,18 @@ class TestRMLST:
         mock_set_attrs,
         mock_run_kma_cmd,
         mock_identify_genes,
+        mock_gene_specific_database,
         mock_update_report,
-        _,
-        mock_isfile
     ):
         """
         Test the _run_kma_analyses function.
         """
         mock_set_attrs.return_value = self.metadata[0]
         mock_identify_genes.return_value = {'BACT1'}
-        mock_isfile.side_effect = lambda path: path.endswith('.res')
+        mock_gene_specific_database.return_value = {
+            'BACT000001_5776': 'BACT000001_5776\t63672\t12\t1674\t100.00'
+            '\t100.00\t100.00\t100.00\t38.14\t63633.45\t1.0e-26\n'
+        }
 
         _run_kma_analyses(
             log_file=self.log_file,
@@ -201,14 +200,22 @@ class TestRMLST:
 
     @patch('cowbat.rmlst.run_subprocess')
     @patch('cowbat.rmlst.write_to_log_files')
-    def test_run_kma_command(self, mock_write_log, mock_run_subprocess):
+    def test_run_kma_command(
+        self, mock_write_log, mock_run_subprocess, tmp_path
+    ):
         """
         Test the _run_kma_command function.
         """
         sample = self.metadata[0]
-        sample.commands.rmlst = 'kma command'
-        sample.rmlst.report = 'fake_report'
-        mock_run_subprocess.return_value = ('output', 'error')
+        sample.commands.rmlst = ['kma', 'command']
+        sample.rmlst.report = str(tmp_path / 'fake_report')
+
+        def create_report(*, command):
+            with open(sample.rmlst.report, 'w', encoding='utf-8'):
+                pass
+            return 'output', 'error'
+
+        mock_run_subprocess.side_effect = create_report
 
         _run_kma_command(
             log_file=self.log_file,
@@ -228,6 +235,124 @@ class TestRMLST:
             program='rmlst',
             sample=sample
         )
+
+    @patch('cowbat.rmlst.run_subprocess', return_value=('output', 'error'))
+    @patch('cowbat.rmlst.write_to_log_files')
+    def test_run_kma_command_requires_report(
+        self, mock_write_log, mock_run_subprocess, tmp_path
+    ):
+        """Raise an explicit error if KMA does not create its result file."""
+        sample = self.metadata[0]
+        sample.commands.rmlst = ['kma', 'command']
+        sample.rmlst.report = str(tmp_path / 'missing_report')
+
+        with pytest.raises(
+            FileNotFoundError, match='KMA completed without creating'
+        ):
+            _run_kma_command(
+                log_file=self.log_file,
+                logger=self.logger,
+                sample=sample
+            )
+
+        mock_run_subprocess.assert_called_once_with(command='kma command')
+        mock_write_log.assert_called_once()
+
+    @patch('cowbat.rmlst.run_subprocess')
+    @patch('cowbat.rmlst.write_to_log_files')
+    def test_create_and_run_kma_index(
+        self, mock_write_log, mock_run_subprocess, tmp_path
+    ):
+        """Create a gene-specific KMA index using the shell helper."""
+        sample = self.metadata[0]
+        gene_database_name = str(tmp_path / 'BACT000007')
+        gene_alleles = str(tmp_path / 'BACT000007.fasta')
+
+        def create_index(*, command):
+            for suffix in ('.name', '.length.b', '.seq.b', '.comp.b'):
+                with open(
+                    f'{gene_database_name}{suffix}',
+                    'w',
+                    encoding='utf-8'
+                ):
+                    pass
+            return 'output', 'error'
+
+        mock_run_subprocess.side_effect = create_index
+
+        _create_and_run_kma_index(
+            gene_database_name=gene_database_name,
+            gene_alleles=gene_alleles,
+            log_file=self.log_file,
+            logger=self.logger,
+            sample=sample
+        )
+
+        command = f'kma index -i {gene_alleles} -o {gene_database_name}'
+        mock_run_subprocess.assert_called_once_with(command=command)
+        mock_write_log.assert_called_once_with(
+            command=command,
+            err='error',
+            log_file=self.log_file,
+            logger=self.logger,
+            out='output',
+            program='rmlst',
+            sample=sample
+        )
+
+    @patch('cowbat.rmlst.run_subprocess', return_value=('', 'index error'))
+    @patch('cowbat.rmlst.write_to_log_files')
+    def test_create_and_run_kma_index_requires_index_files(
+        self, mock_write_log, mock_run_subprocess, tmp_path
+    ):
+        """Fail clearly when KMA does not create its gene-specific index."""
+        sample = self.metadata[0]
+        gene_database_name = str(tmp_path / 'BACT000007')
+
+        with pytest.raises(
+            FileNotFoundError, match='required gene-specific index files'
+        ):
+            _create_and_run_kma_index(
+                gene_database_name=gene_database_name,
+                gene_alleles=str(tmp_path / 'BACT000007.fasta'),
+                log_file=self.log_file,
+                logger=self.logger,
+                sample=sample
+            )
+
+        mock_run_subprocess.assert_called_once_with(
+            command=(
+                f'kma index -i {tmp_path / "BACT000007.fasta"} '
+                f'-o {gene_database_name}'
+            )
+        )
+        mock_write_log.assert_called_once()
+
+    @patch('cowbat.rmlst.run_subprocess')
+    @patch('cowbat.rmlst.write_to_log_files')
+    def test_create_and_run_kma_gene_command_requires_report(
+        self, mock_write_log, mock_run_subprocess, tmp_path
+    ):
+        """Fail clearly when gene-specific KMA does not create a report."""
+        sample = self.metadata[0]
+        gene_database_name = str(tmp_path / 'BACT000007')
+        gene_database_path = str(tmp_path)
+        mock_run_subprocess.return_value = ('output', 'KMA error')
+
+        with pytest.raises(
+            FileNotFoundError, match='expected gene-specific rMLST report'
+        ):
+            _create_and_run_kma_gene_command(
+                gene_database_name=gene_database_name,
+                gene_database_path=gene_database_path,
+                log_file=self.log_file,
+                logger=self.logger,
+                sample=sample,
+                threads=self.threads
+            )
+
+        mock_run_subprocess.assert_called_once()
+        mock_write_log.assert_called_once()
 
     def test_get_rmlst_genes(self):
         """
@@ -253,7 +378,7 @@ class TestRMLST:
             'tests/testdata/output/rmlst/rmlst.res'
         assert updated_sample.rmlst.outputs == \
             'tests/testdata/output/rmlst/rmlst'
-        assert updated_sample.commands.rmlst.startswith('kma -ipe')
+        assert updated_sample.commands.rmlst[:2] == ['kma', '-ipe']
 
     def test_identify_unmapped_genes(self):
         """
@@ -432,8 +557,8 @@ class TestRMLST:
         Test the _create_sub_databases function.
         """
         sample = self.metadata[0]
-        sequences = [MagicMock(id='template')]
-        mock_create_kma_sub_command.return_value = 'kma_sub_command'
+        sequences = [MagicMock(id='template1'), MagicMock(id='template2')]
+        mock_create_kma_sub_command.return_value = ['kma', 'sub-command']
 
         kma_commands, report_files = _create_sub_databases(
             gene='BACT1',
@@ -448,25 +573,23 @@ class TestRMLST:
         expected_calls = [
             call(
                 sub_database='gene_db_path/BACT1_0.fasta',
-                sequences=sequences,
-                database_number=0,
-                max_alleles=1
+                sequences=[sequences[0]],
             ),
             call(
                 sub_database='gene_db_path/BACT1_1.fasta',
-                sequences=sequences,
-                database_number=1,
-                max_alleles=1
+                sequences=[sequences[1]],
             )
         ]
         mock_write_alleles_to_sub_database.assert_has_calls(
             expected_calls,
             any_order=True
         )
-        assert kma_commands == ['kma_sub_command', 'kma_sub_command']
+        assert kma_commands == [
+            ['kma', 'sub-command'], ['kma', 'sub-command']
+        ]
         assert report_files == [
-            'gene_db_path/gene_db_path/BACT1_0.res',
-            'gene_db_path/gene_db_path/BACT1_1.res'
+            'gene_db_path/BACT1_0.res',
+            'gene_db_path/BACT1_1.res'
         ]
 
     @patch('cowbat.rmlst.run_subprocess')
@@ -490,7 +613,7 @@ class TestRMLST:
         """
         Test the _process_sub_databases function.
         """
-        with patch(
+        with patch('cowbat.rmlst.os.path.isfile', return_value=True), patch(
             'builtins.open',
             mock_open(read_data='header\ntemplate\t0.0\t0.0\t0.0\t1.0e-30\n')
         ):
@@ -535,23 +658,23 @@ class TestRMLST:
         handle = mock_open_instance()
         handle.writelines.assert_any_call(['header\n', 'BACT1\tallele1\n'])
 
+    @patch('cowbat.rmlst.SeqIO.write')
     @patch('builtins.open', new_callable=mock_open)
-    def test_write_alleles_to_sub_database(self, mock_open_instance):
+    def test_write_alleles_to_sub_database(self, mock_open_instance, mock_write):
         """
         Test the _write_alleles_to_sub_database function.
         """
         sequences = [SeqRecord(Seq('ATGC'), id='template')]
         _write_alleles_to_sub_database(
             sub_database='sub_database.fasta',
-            sequences=sequences,
-            database_number=0,
-            max_alleles=1
+            sequences=sequences
         )
-        # Check that the file was opened twice
-        assert mock_open_instance.call_count == 2
-        # Check that the file was written to with the expected content
-        handle = mock_open_instance()
-        handle.write.assert_any_call('>template <unknown description>\nATGC\n')
+        mock_open_instance.assert_called_once_with(
+            'sub_database.fasta', 'w', encoding='utf-8'
+        )
+        mock_write.assert_called_once_with(
+            sequences, mock_open_instance.return_value, 'fasta'
+        )
 
     @patch('cowbat.rmlst.run_subprocess')
     @patch('cowbat.rmlst.write_to_log_files')
@@ -601,10 +724,11 @@ class TestRMLST:
             sample=sample
         )
 
-        assert kma_sub_command.strip() == (
-            'kma -ipe tests/testdata/sample1.fastq -o sub_database_index '
-            '-t_db sub_database_index -ID 99 -mem_mode'
-        )
+        assert kma_sub_command == [
+            'kma', '-ipe', 'tests/testdata/sample1.fastq', '-o',
+            'sub_database_index', '-t_db', 'sub_database_index', '-t', '1',
+            '-ID', '99', '-mem_mode',
+        ]
 
     def test_get_allele_calls(self):
         """

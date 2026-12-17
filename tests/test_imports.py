@@ -1,50 +1,51 @@
 #!/usr/bin/env python
+
+"""
+Test the imports of all Python files in the repository.
+"""
 import os
+import importlib
+import pytest
+
+LEGACY_MODULES = {
+    'cowbat.assembly_pipeline',
+    'cowbat.assembly_typing',
+    'cowbat.validation.validate_cowbat',
+}
 
 
-def test_imports():
+def find_python_files(directory):
     """
-    Test the imports
+    Recursively find all Python files in the given directory.
+
+    Args:
+        directory: Path to search for Python files
     """
-    for root, dirs, files in os.walk('.'):
+    python_files = []
+    for root, _, files in os.walk(directory):
         for f in files:
-            package = '.'.join(os.path.split(root.lstrip('./')))
-            module = os.path.splitext(f)[0]
-            if f.endswith('.py') and '__' not in f and '__' not in root and 'test_' not in f and root != '.' \
-                    and f != 'setup.py':
-                if 'cowbat' not in package:
-                    import_statement = 'import {package}.{module}'.format(package=package,
-                                                                          module=module)
-                    print(import_statement.rstrip())
-                    exec(import_statement.rstrip())
-                # Try all the imports from within the file
-                with open(os.path.join(root, f), 'r') as python_file:
-                    for line in python_file:
-                        if line.startswith('from') or line.startswith('import'):
-                            statement = line.rstrip()
-                            if len(statement.split(',')) == 1:
-                                print(line.rstrip())
-                                exec(line.rstrip())
-                            else:
-                                # from accessoryFunctions.accessoryFunctions import make_path, MetadataObject
-                                if line.startswith('from'):
-                                    if line.rstrip().endswith('\\'):
-                                        line = line.rstrip().replace('\\', '') + next(python_file).rstrip().lstrip()
-                                    import_base, import_line = line.split(' import ')
-                                    imported_packages = import_line.split(',')
-                                    for imported_package in imported_packages:
-                                        # Don't check relative imports
-                                        if '.' not in import_base:
-                                            import_string = '{import_base} import {import_package}' \
-                                                .format(import_base=import_base,
-                                                        import_package=imported_package)
-                                            print(import_string)
-                                            exec(import_string)
-                                # import sys, os
-                                else:
-                                    imported_packages = line.lstrip('import').split(', ')
-                                    for imported_package in imported_packages:
-                                        import_string = 'import {imp_package}' \
-                                            .format(imp_package=imported_package.lstrip().rstrip())
-                                        print(import_string)
-                                        exec(import_string)
+            if f.endswith('.py'):
+                python_files.append(os.path.join(root, f))
+    return python_files
+
+
+@pytest.mark.parametrize("filepath", find_python_files('cowbat'))
+def test_imports(filepath):
+    """
+    Test the imports of each Python file.
+
+    Args:
+        filepath: Path to the Python file to test
+    """
+    # Convert file path to module path
+    module_path = os.path.splitext(filepath.replace(os.sep, '.'))[0]
+    if module_path.startswith('.'):
+        module_path = module_path[1:]
+
+    if module_path in LEGACY_MODULES:
+        pytest.skip('Legacy scripts are not part of the supported workflows')
+
+    try:
+        importlib.import_module(module_path)
+    except ImportError as exc:
+        pytest.fail(f"Failed to import {module_path}: {exc}")

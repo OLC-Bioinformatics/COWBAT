@@ -1,4 +1,11 @@
 #!/usr/bin/env python 3
+import pytest
+
+pytest.importorskip(
+    'genemethods.assemblypipeline.prodigal',
+    reason='Legacy RunAssemble tests require the retired Genemethods API',
+)
+
 from olctools.accessoryFunctions.accessoryFunctions import MetadataObject, GenObject, make_path
 from genemethods.assemblypipeline import metadataReader
 from cowbat.assembly_pipeline import RunAssemble

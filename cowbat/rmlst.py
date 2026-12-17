@@ -45,13 +45,13 @@ def rmlst(
     Args:
         log_file (str): Path to the log file.
         logger (logging.Logger): Logger for recording information.
-        metadata (List[CustomBox]): List of metadata objects for the samples.
+        metadata (CustomBox): List of metadata objects for the samples.
         reference_file_path (str): Path to the reference database.
         report_path (str): Path to save the report.
         threads (int): Number of threads to use.
 
     Returns:
-        List[CustomBox]: Updated metadata after all processing steps.
+        CustomBox: Updated metadata after all processing steps.
     """
     # Ensure that the SQLite reference database exists
     rmlst_database, profile = _sqlite_database(
@@ -181,14 +181,15 @@ def _run_kma_command(
         sample (CustomBox): Metadata object for the sample.
     """
     if not os.path.isfile(sample.rmlst.report):
+        command = ' '.join(sample.commands.rmlst)
         # Log the command
-        logger.debug(sample.commands.rmlst)
+        logger.debug(command)
         out, err = run_subprocess(
-            command=sample.commands.rmlst
+            command=command
         )
         # Write the command and the outputs to the log files
         write_to_log_files(
-            command=sample.commands.rmlst,
+            command=command,
             err=err,
             log_file=log_file,
             logger=logger,
@@ -196,13 +197,18 @@ def _run_kma_command(
             program='rmlst',
             sample=sample
         )
+        if not os.path.isfile(sample.rmlst.report):
+            raise FileNotFoundError(
+                'KMA completed without creating the expected rMLST report: '
+                f'{sample.rmlst.report}. stderr: {err.strip()}'
+            )
 
 
 def _parse_results_and_get_profiles(
     *,  # Enforce keyword arguments
     conn: sqlite3.Connection,
     logger: logging.Logger,
-    metadata: List[CustomBox],
+    metadata: CustomBox,
     report: str
 ) -> None:
     """
@@ -252,7 +258,7 @@ def _set_metadata_attributes(
     reference_file_path: str,
     sample: CustomBox,
     threads: int
-) -> List[CustomBox]:
+) -> CustomBox:
     """
     Create attributes for the metadata objects
 
@@ -296,15 +302,16 @@ def _set_metadata_attributes(
     )
 
     # Set the KMA rMLST system call
-    sample.commands.rmlst = (
-        f'kma -ipe {" ".join(sample.general.trimmed_corrected_fastq_files)} '
-        f'-o {sample.rmlst.outputs} '
-        f'-t_db {rmlst_database} '
-        f'-t {threads} '    # Threading
-        '-ID 50 '           # Low threshold for imperfect matches
-        '-mem_mode '        # Memory mode
-        '-a '               # Output all matches
-    )
+    sample.commands.rmlst = [
+        'kma',
+        '-ipe', *sample.general.trimmed_corrected_fastq_files,
+        '-o', sample.rmlst.outputs,
+        '-t_db', rmlst_database,
+        '-t', str(threads),   # Threading
+        '-ID', '50',          # Low threshold for imperfect matches
+        '-mem_mode',          # Memory mode
+        '-a'                  # All alignments
+    ]
     return sample
 
 
@@ -374,7 +381,7 @@ def _gene_specific_rmlst_database(
     unmapped_genes: set[str],
 ) -> Dict[str, str]:
     """
-    Create a FASTA file of the unmapped
+    Create a FASTA file of the unmapped alleles
 
     Args:
         log_file (str): Path to the
@@ -408,8 +415,8 @@ def _gene_specific_rmlst_database(
         )
 
         # Log the paths
-        logger.debug(f'gene_database_path: {gene_database_path}')
-        logger.debug(f'gene_database_name: {gene_database_name}')
+        logger.debug('gene_database_path: %s', gene_database_path)
+        logger.debug('gene_database_name: %s', gene_database_name)
 
         # Create and run KMA index command
         _create_and_run_kma_index(
@@ -431,7 +438,7 @@ def _gene_specific_rmlst_database(
         )
 
         # Log the gene-specific report path
-        logger.debug(f'gene_specific_report: {gene_specific_report}')
+        logger.debug('gene_specific_report: %s', gene_specific_report)
 
         # Parse the KMA results to extract all matches exceeding the p-value
         # threshold
@@ -446,7 +453,14 @@ def _gene_specific_rmlst_database(
             threads=threads
         )
 
-        best_alleles_dict[best_alleles] = best_line
+        if best_alleles and best_line:
+            best_alleles_dict[best_alleles] = best_line
+        else:
+            logger.debug(
+                'No best allele identified for gene %s (best_alleles=%s).',
+                gene,
+                best_alleles
+            )
     return best_alleles_dict
 
 
@@ -475,8 +489,14 @@ def _create_and_run_kma_index(
     # Log the command
     logger.debug(kma_gene_index_command)
 
-    # Run the KMA index command
-    if not os.path.isfile(f'{gene_database_name}.name'):
+    # KMA requires all of these files to use the gene-specific database.
+    index_files = [
+        f'{gene_database_name}.name',
+        f'{gene_database_name}.length.b',
+        f'{gene_database_name}.seq.b',
+        f'{gene_database_name}.comp.b'
+    ]
+    if not all(os.path.isfile(path) for path in index_files):
         out, err = run_subprocess(
             command=kma_gene_index_command
         )
@@ -491,6 +511,16 @@ def _create_and_run_kma_index(
             program='rmlst',
             sample=sample
         )
+
+        missing_index_files = [
+            path for path in index_files if not os.path.isfile(path)
+        ]
+        if missing_index_files:
+            raise FileNotFoundError(
+                'KMA completed without creating the required gene-specific '
+                f'index files: {", ".join(missing_index_files)}. '
+                f'stderr: {err.strip()}'
+            )
 
 
 def _create_and_run_kma_gene_command(
@@ -554,6 +584,12 @@ def _create_and_run_kma_gene_command(
             program='rmlst',
             sample=sample
         )
+        if not os.path.isfile(gene_specific_report):
+            raise FileNotFoundError(
+                'KMA completed without creating the expected gene-specific '
+                f'rMLST report: {gene_specific_report}. '
+                f'stderr: {err.strip()}'
+            )
 
     return gene_specific_report
 
@@ -660,6 +696,10 @@ def _filter_database(
         p_value_threshold=p_value_threshold
     )
 
+    if not alleles:
+        logger.debug('No alleles pass p-value threshold for gene %s', gene)
+        return '', ''  # Signal no refinement
+
     # Set the path to the filtered rMLST database
     gene_database_path = gene_database_path + '_filtered'
     os.makedirs(gene_database_path, exist_ok=True)
@@ -670,8 +710,14 @@ def _filter_database(
         alleles=alleles
     )
 
-    # Determine the number of sub-databases to create
-    num_sub_databases = len(alleles) // max_alleles + 1
+    if not sequences:
+        logger.debug(
+            'No sequences extracted for gene %s (possible mismatch).', gene
+        )
+        return '', ''
+
+    # Determine the number of sub-databases to create (ceiling division)
+    num_sub_databases = (len(sequences) + max_alleles - 1) // max_alleles
 
     # Initialize lists to store the KMA commands and report files
     kma_commands, report_files = _create_sub_databases(
@@ -766,7 +812,7 @@ def _create_sub_databases(
     log_file: str,
     logger: logging.Logger,
     sample: CustomBox
-) -> Tuple[List[str], List[str]]:
+) -> Tuple[List[list], List[str]]:
     """
     Create sub-databases for the alleles
 
@@ -786,7 +832,15 @@ def _create_sub_databases(
     kma_commands = []
     report_files = []
 
-    num_sub_databases = len(sequences) // max_alleles + 1
+    # Ceiling division to get number of sub-databases
+    num_sub_databases = (
+        (len(sequences) + max_alleles - 1) // max_alleles
+    ) if sequences else 0
+    logger.debug(
+        'Gene %s split into %d sub-databases',
+        gene,
+        num_sub_databases
+    )
 
     for database_number in range(num_sub_databases):
         # Set the path to the sub-database
@@ -799,11 +853,17 @@ def _create_sub_databases(
         logger.debug('Creating sub-database: %s', sub_database)
 
         # Write the alleles to the sub-database file
+        # Slice selection
+        slice_records = sequences[
+            database_number * max_alleles: (
+                database_number + 1
+            ) * max_alleles
+        ]
+        if not slice_records:
+            continue  # Skip empty
         _write_alleles_to_sub_database(
             sub_database=sub_database,
-            sequences=sequences,
-            database_number=database_number,
-            max_alleles=max_alleles
+            sequences=slice_records
         )
 
         # Index the sub-database
@@ -822,10 +882,7 @@ def _create_sub_databases(
         )
 
         # Set the name of the sub-database report
-        sub_database_report = os.path.join(
-            gene_database_path,
-            f'{sub_database_index}.res'
-        )
+        sub_database_report = f'{sub_database_index}.res'
 
         # Create the KMA command for the sub-database analysis
         kma_sub_command = _create_kma_sub_command(
@@ -834,7 +891,7 @@ def _create_sub_databases(
         )
 
         # Log the command
-        logger.debug(kma_sub_command)
+        logger.debug(' '.join(kma_sub_command))
 
         # Store commands for parallel execution
         kma_commands.append(kma_sub_command)
@@ -847,27 +904,17 @@ def _write_alleles_to_sub_database(
     *,  # Enforce keyword arguments
     sub_database: str,
     sequences: List[SeqIO.SeqRecord],
-    database_number: int,
-    max_alleles: int
 ) -> None:
     """
     Write the alleles to the sub-database file
 
     Args:
         sub_database (str): Path to the sub-database file
-        sequences (List[SeqIO.SeqRecord]): List of sequences for the alleles
-        database_number (int): Sub-database number
-        max_alleles (int): Maximum number of alleles to include in the
-            sub-databases
+        sequences (List[SeqIO.SeqRecord]): List (slice) of sequences for the
     """
+    # sequences is already the correct slice; write directly
     with open(sub_database, 'w', encoding='utf-8') as sub_file:
-        SeqIO.write(
-            sequences[
-                database_number * max_alleles:(
-                    database_number + 1
-                ) * max_alleles
-            ], sub_file, 'fasta'
-        )
+        SeqIO.write(sequences, sub_file, 'fasta')
 
 
 def _create_and_run_kma_sub_index(
@@ -923,7 +970,7 @@ def _create_kma_sub_command(
     *,  # Enforce keyword arguments
     sub_database_index: str,
     sample: CustomBox
-) -> str:
+) -> List[str]:
     """
     Create the KMA command for the sub-database analysis
 
@@ -932,21 +979,22 @@ def _create_kma_sub_command(
         sample (CustomBox): Metadata object for the sample
 
     Returns:
-        str: KMA command for the sub-database analysis
+        List[str]: KMA command for the sub-database analysis (argument list)
     """
-    return (
-        'kma '
-        f'-ipe {" ".join(sample.general.trimmed_corrected_fastq_files)} '
-        f'-o {sub_database_index} '
-        f'-t_db {sub_database_index} '
-        '-ID 99 '          # Allow imperfect matches
-        '-mem_mode '       # Memory mode
-    )
+    return [
+        'kma',
+        '-ipe', *sample.general.trimmed_corrected_fastq_files,
+        '-o', sub_database_index,
+        '-t_db', sub_database_index,
+        '-t', '1',          # force single thread per tiny db
+        '-ID', '99',
+        '-mem_mode'
+    ]
 
 
 def _run_kma_commands_in_parallel(
     *,  # Enforce keyword arguments
-    kma_commands: List[str],
+    kma_commands: List[list],
     report_files: List[str],
     threads: int
 ) -> None:
@@ -954,7 +1002,7 @@ def _run_kma_commands_in_parallel(
     Run KMA commands in parallel
 
     Args:
-        kma_commands (List[str]): List of KMA commands
+        kma_commands (List[list]): List of KMA commands
         report_files (List[str]): List of report files
         threads: int
     """
@@ -990,28 +1038,37 @@ def _process_sub_databases(
     Returns:
         Tuple[str, str]: Best allele and best line
     """
-    best_allele = None
+    best_allele = ''
     best_allele_identity = 0.0
-    best_line = None
+    best_line = ''
 
     for database_number in range(num_sub_databases):
-        # Index the sub-database
         sub_database_index = os.path.join(
             gene_database_path,
             f'{gene}_{database_number}'
         )
-        # Set the name of the sub-database report
-        sub_database_report = os.path.join(
-            gene_database_path,
-            f'{sub_database_index}.res'
-        )
+        sub_database_report = f'{sub_database_index}.res'
+        if not os.path.isfile(sub_database_report):
+            logger.debug(
+                'Missing sub-database report (skip): %s', sub_database_report
+            )
+            continue
         with open(sub_database_report, 'r', encoding='utf-8') as res_file:
             try:
-                next(res_file)
+                header = next(res_file)
+                if not header.strip():
+                    continue
                 for line in res_file:
+                    if not line.strip():
+                        continue
                     fields = line.strip().split('\t')
+                    if len(fields) < 5:
+                        continue
                     template = fields[0]
-                    identity = float(fields[4])
+                    try:
+                        identity = float(fields[4])
+                    except ValueError:
+                        continue
                     if identity > best_allele_identity:
                         best_allele = template
                         best_allele_identity = identity
@@ -1020,26 +1077,24 @@ def _process_sub_databases(
                             'Allele: %s, identity: %.1f%%', template, identity
                         )
             except StopIteration:
-                pass
+                continue
 
-    # Log the best allele call
     logger.debug(
         'Best allele call: %s, identity: %.1f%%',
         best_allele, best_allele_identity
     )
-
     return best_allele, best_line
 
 
 def _run_kma_search(
     *,
-    kma_command: str,
+    kma_command: List[str],
 ) -> None:
     """
     Run KMA search and handle logging
 
     Args:
-        kma_command (str): KMA search command
+        kma_command (List[str]): KMA search command (argument list)
     """
     run_subprocess(command=kma_command)
 

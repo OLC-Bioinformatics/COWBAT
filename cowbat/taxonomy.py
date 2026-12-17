@@ -23,6 +23,7 @@ from cowbat.gtdbtk import (
     gtdbtk,
     parse_gtbdtk_output
 )
+from cowbat.sixteens import sixteens
 
 __author__ = 'adamkoziol'
 
@@ -106,6 +107,23 @@ def taxonomy(
     metadata = parse_gtbdtk_output(
         metadata=metadata,
         report=report
+    )
+
+    # Write the metadata to file
+    write_metadata_to_file(
+        error_logger=error_logger,
+        logger=logger,
+        metadata=metadata
+    )
+
+    # Run 16S analyses
+    metadata = sixteens(
+        log_file=log_file,
+        logger=logger,
+        metadata=metadata,
+        reference_file_path=reference_file_path,
+        report_path=report_path,
+        threads=threads
     )
 
     # Write the metadata to file

@@ -9,6 +9,7 @@ import csv
 import logging
 from glob import glob
 import os
+import shlex
 from typing import List
 
 
@@ -60,7 +61,8 @@ def gtdbtk(
         threads=threads
     )
 
-    logger.debug('Running GTDB-Tk command: %s', command)
+    command_string = shlex.join(command)
+    logger.debug('Running GTDB-Tk command: %s', command_string)
 
     # See if the GTDB-Tk report already exists
     report = _locate_gtdbtk_report(report_path=report_path)
@@ -70,13 +72,13 @@ def gtdbtk(
 
     # Run GTDB-Tk
     out, err = run_subprocess(
-        command=command
+        command=command_string
     )
 
     # Write the command to file
     write_to_log_file(
-        out=command,
-        err=command,
+        out=command_string,
+        err=command_string,
         log_file=log_file
     )
 
@@ -140,7 +142,7 @@ def _locate_gtdbtk_report(
     try:
         report = glob(os.path.join(report_path, 'gtdbtk.*summary.tsv'))[0]
     except IndexError:
-        report = None
+        report = str()
 
     return report
 
@@ -151,9 +153,9 @@ def _create_gtdbtk_command(
     reference_file_path: str,
     report_path: str,
     threads: int
-) -> str:
+) -> list:
     """
-    Create the GTDB-Tk command
+    Create the GTDB-Tk command as a list for direct system call
 
     Args:
         assembly_path (str): Path to the assemblies.
@@ -162,26 +164,22 @@ def _create_gtdbtk_command(
         threads (int): Number of threads to use for processing.
 
     Returns:
-        str: The GTDB-Tk command.
+        list: The GTDB-Tk command as a list of arguments.
     """
 
-    # Set the reference database path
-    gtdbtk_path = os.path.join(
-        reference_file_path, 'gtdbtk', 'release_data'
-    )
+    # Set the genomes directory
+    genomes_dir = os.path.join(assembly_path, 'genomes')
 
-    # Set the path to the MASH database
-    mash_db = os.path.join(reference_file_path, 'mash')
-
-    # Create the GTDB-Tk command
-    command = (
-        f'docker run --rm -v {assembly_path}:/data '
-        f'-v {gtdbtk_path}:/refdata '
-        f'-v {report_path}:/reports '
-        f'-v {mash_db}:/mash '
-        'olcbioinformatics-gtdbtk classify_wf --genome_dir /data/genomes '
-        f'--out_dir /reports --mash_db /mash -x fasta --cpus {threads}'
-    )
+    # Create the GTDB-Tk command as a list
+    command = [
+        'env',
+        f'GTDBTK_DATA_PATH={os.path.join(reference_file_path, "gtdbtk", "release_data")}',
+        'gtdbtk', 'classify_wf',
+        '--genome_dir', genomes_dir,
+        '--out_dir', report_path,
+        '-x', 'fasta',
+        '--cpus', str(threads),
+    ]
 
     return command
 

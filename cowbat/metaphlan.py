@@ -84,9 +84,10 @@ def run_metaphlan_analyses(
             'Metaphlan command: %s for sample %s',
             sample.commands.metaphlan[file_format], sample.name
         )
-
+        print('Metaphlan command: ', sample.commands.metaphlan[file_format])
         # Run the metaphlan command if the report does not exist
         if os.path.isfile(sample.metaphlan[file_format].report):
+            print('Metaphlan report exists')
             continue
 
         out, err = run_subprocess(
@@ -191,12 +192,15 @@ def _set_metaphlan_command(
     Returns:
         CustomBox: The updated sample object.
     """
+    if file_format not in ('fastq', 'fasta'):
+        raise ValueError(f'Invalid format: {file_format}')
+
     # If the bowtie2 output file exists, run the metaphlan command using the
     # bowtie2 output file
     if os.path.isfile(sample.metaphlan[file_format].bowtie2out):
         sample.commands.metaphlan[file_format] = (
             f'metaphlan {sample.metaphlan[file_format].bowtie2out} '
-            f'--nproc {threads} --input_type bowtie2out '
+            f'--nproc {threads} --input_type mapout '
             f'-o {sample.metaphlan[file_format].report}'
         )
         return sample
@@ -208,7 +212,7 @@ def _set_metaphlan_command(
             f'metaphlan '
             f'{",".join(sample.general.trimmed_corrected_fastq_files)} '
             f'--input_type fastq '
-            f'--bowtie2out {sample.metaphlan[file_format].bowtie2out} '
+            f'--mapout {sample.metaphlan[file_format].bowtie2out} '
             f'--nproc {threads} '
             f'-o {sample.metaphlan[file_format].report}'
         )

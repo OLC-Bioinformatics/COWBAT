@@ -90,6 +90,7 @@ class TestMash:
         mock_sketching.assert_called_once_with(
             analysis_type=self.analysis_type,
             log_file=self.log_file,
+            logger=self.logger,
             metadata=self.metadata,
             reference_file_path=os.path.join(
                 self.reference_file_path, self.analysis_type
@@ -99,10 +100,12 @@ class TestMash:
         mock_mashing.assert_called_once_with(
             analysis_type=self.analysis_type,
             log_file=self.log_file,
+            logger=self.logger,
             metadata=self.metadata
         )
         mock_parsing.assert_called_once_with(
             analysis_type=self.analysis_type,
+            logger=self.logger,
             metadata=self.metadata,
             reference_file_path=os.path.join(
                 self.reference_file_path, self.analysis_type
@@ -110,11 +113,13 @@ class TestMash:
         )
         mock_write_mash_report.assert_called_once_with(
             analysis_type=self.analysis_type,
+            logger=self.logger,
             metadata=self.metadata,
             report_path=self.report_path
         )
         mock_write_metadata_to_file.assert_called_once_with(
             error_logger=logging,
+            logger=self.logger,
             metadata=self.metadata
         )
         assert updated_metadata == self.metadata
@@ -153,6 +158,7 @@ class TestMash:
         mock_run_mash_sketch.assert_called_once_with(
             analysis_type=self.analysis_type,
             log_file=self.log_file,
+            logger=self.logger,
             sample=self.metadata[0]
         )
         assert updated_metadata == self.metadata
@@ -225,7 +231,9 @@ class TestMash:
             logger=self.logger,
             sample=sample
         )
-        mock_run_subprocess.assert_called_once_with('mash sketch command')
+        mock_run_subprocess.assert_called_once_with(
+            command='mash sketch command'
+        )
         mock_write_to_log_file.assert_any_call(
             out='mash sketch command',
             err='mash sketch command',
@@ -277,19 +285,28 @@ class TestMash:
             sample_err=sample.general.log_err
         )
 
-    @patch('builtins.open', new_callable=mock_open, read_data='data')
-    def test_populate_ref_dict(self, mock_open_instance):
+    def test_populate_ref_dict_normalizes_hash_header(self, tmp_path):
         """
-        Test the _populate_ref_dict function.
+        Test both supported RefSeq assembly-summary header formats.
         """
-        ref_dict = _populate_ref_dict(self.reference_file_path)
-        mock_open_instance.assert_called_once_with(
-            os.path.join(
-                self.reference_file_path, 'assembly_summary_refseq.txt'
-            ),
-            encoding='utf-8'
+        reference_file = tmp_path / 'assembly_summary_refseq.txt'
+        accession = (
+            'GCF_000462465.2\tPRJNA224116\tSAMN01883256\tna\tna\tna\t'
+            '562\tEscherichia coli B95\tstrain=B95\n'
         )
-        assert isinstance(ref_dict, dict)
+        for header in (
+            '#assembly_accession\tbioproject',
+            '# assembly_accession\tbioproject',
+        ):
+            reference_file.write_text(
+                f'{header}\n{accession}', encoding='utf-8'
+            )
+
+            ref_dict = _populate_ref_dict(str(tmp_path))
+
+            assert ref_dict == {
+                'GCF_000462465': 'Escherichia coli B95'
+            }
 
     @patch('builtins.open', new_callable=mock_open, read_data='data')
     def test_load_mash_data(self, mock_open_instance):

@@ -94,7 +94,7 @@ class TestTeacupCOWBAT:
             os.path.abspath(self.sequence_path), 'reports'
         )
         assert self.teacup.checkpoint_file == os.path.join(
-            os.path.abspath(self.sequence_path), '.checkpoint'
+            os.path.abspath(self.sequence_path), '.checkpoint.teacup'
         )
         assert self.teacup.log_file == os.path.join(
             os.path.abspath(self.sequence_path), 'log_file'
@@ -108,10 +108,14 @@ class TestTeacupCOWBAT:
     @patch('cowbat.teacup.write_checkpoint')
     @patch('cowbat.teacup.quality', return_value=[])
     @patch('cowbat.teacup.assemble')
-    @patch('cowbat.teacup.run_mash_analyses')
+    @patch('cowbat.teacup.taxonomy')
     @patch('cowbat.teacup.write_quality_report')
+    @patch('cowbat.teacup.agnostic_typing')
+    @patch('cowbat.teacup.stec')
+    @patch('cowbat.teacup.genus_specific_typing')
     def test_run_next_step(
-        self, mock_write_quality_report, mock_run_mash_analyses,
+        self, mock_genus_specific_typing, mock_stec,
+        mock_agnostic_typing, mock_write_quality_report, mock_taxonomy,
         mock_assemble, mock_quality, mock_write_checkpoint,
         mock_sample_metadata
     ):
@@ -121,6 +125,15 @@ class TestTeacupCOWBAT:
         mock_sample_metadata.return_value = self.metadata
         self.teacup.metadata = mock_sample_metadata()
         self.teacup.last_step = None
+        self.teacup.pipeline_steps = [
+            ('quality', mock_quality),
+            ('assemble', mock_assemble),
+            ('taxonomy', mock_taxonomy),
+            ('quality_report', mock_write_quality_report),
+            ('agnostic_typing', mock_agnostic_typing),
+            ('stec', mock_stec),
+            ('genus_specific_typing', mock_genus_specific_typing),
+        ]
 
         # Debug statement to check metadata before running the step
         print("Metadata before run_next_step:", self.teacup.metadata)
@@ -132,18 +145,25 @@ class TestTeacupCOWBAT:
 
         mock_quality.assert_called_once()
         mock_assemble.assert_called_once()
-        mock_run_mash_analyses.assert_called_once()
+        mock_taxonomy.assert_called_once()
         mock_write_quality_report.assert_called_once()
+        mock_agnostic_typing.assert_called_once()
+        mock_stec.assert_called_once()
+        mock_genus_specific_typing.assert_called_once()
         mock_write_checkpoint.assert_called()
 
     @patch('cowbat.teacup.sample_metadata')
     @patch('cowbat.teacup.write_checkpoint')
     @patch('cowbat.teacup.quality', return_value=[])
     @patch('cowbat.teacup.assemble')
-    @patch('cowbat.teacup.run_mash_analyses')
+    @patch('cowbat.teacup.taxonomy')
     @patch('cowbat.teacup.write_quality_report')
+    @patch('cowbat.teacup.agnostic_typing')
+    @patch('cowbat.teacup.stec')
+    @patch('cowbat.teacup.genus_specific_typing')
     def test_main(
-        self, mock_write_quality_report, mock_run_mash_analyses,
+        self, mock_genus_specific_typing, mock_stec,
+        mock_agnostic_typing, mock_write_quality_report, mock_taxonomy,
         mock_assemble, mock_quality, mock_write_checkpoint,
         mock_sample_metadata
     ):
@@ -151,19 +171,33 @@ class TestTeacupCOWBAT:
         Test the main method.
         """
         mock_sample_metadata.return_value = self.metadata
-        self.teacup.metadata = mock_sample_metadata()
+        self.teacup.metadata = self.metadata
+        initial_metadata = self.teacup.metadata
+        self.teacup.pipeline_steps = [
+            ('quality', mock_quality),
+            ('assemble', mock_assemble),
+            ('taxonomy', mock_taxonomy),
+            ('quality_report', mock_write_quality_report),
+            ('agnostic_typing', mock_agnostic_typing),
+            ('stec', mock_stec),
+            ('genus_specific_typing', mock_genus_specific_typing),
+        ]
 
         self.teacup.main()
 
         mock_sample_metadata.assert_called_once_with(
             error_logger=self.teacup.error_logger,
-            metadata=self.teacup.metadata,
+            logger=self.teacup.logger,
+            metadata=initial_metadata,
             sequence_path=self.teacup.sequence_path
         )
         mock_quality.assert_called_once()
         mock_assemble.assert_called_once()
-        mock_run_mash_analyses.assert_called_once()
+        mock_taxonomy.assert_called_once()
         mock_write_quality_report.assert_called_once()
+        mock_agnostic_typing.assert_called_once()
+        mock_stec.assert_called_once()
+        mock_genus_specific_typing.assert_called_once()
         mock_write_checkpoint.assert_called()
 
     @patch('cowbat.teacup.ArgumentParser.parse_args')
@@ -175,6 +209,7 @@ class TestTeacupCOWBAT:
         mock_args = MagicMock()
         mock_args.sequence_path = self.sequence_path
         mock_args.database_path = self.database_path
+        mock_args.parental_database_path = None
         mock_args.threads = self.threads
         mock_args.log = self.logging_level
         mock_parse_args.return_value = mock_args
@@ -189,14 +224,69 @@ class TestTeacupCOWBAT:
         )
         mock_teacup_cowbat().main.assert_called_once()
 
+    def test_run_next_step_resumes_after_checkpoint(self):
+        """Start after the last successful step and checkpoint new steps."""
+        calls = []
+
+        def skipped_step(**kwargs):
+            calls.append('skipped')
+            return self.metadata
+
+        def resumed_step(**kwargs):
+            calls.append('resumed')
+            return self.metadata
+
+        def final_step(**kwargs):
+            calls.append('final')
+            return self.metadata
+
+        self.teacup.metadata = self.metadata
+        self.teacup.last_step = 'assemble'
+        self.teacup.pipeline_steps = [
+            ('quality', skipped_step),
+            ('assemble', skipped_step),
+            ('taxonomy', resumed_step),
+            ('stec', final_step),
+        ]
+
+        with patch('cowbat.teacup.write_checkpoint') as mock_checkpoint:
+            self.teacup.run_next_step()
+
+        assert calls == ['resumed', 'final']
+        checkpoint_steps = [
+            call.kwargs['step'] for call in mock_checkpoint.call_args_list
+        ]
+        assert checkpoint_steps == ['taxonomy', 'stec']
+
+    def test_run_next_step_logs_and_reraises_step_failure(self):
+        """Propagate a step error and avoid writing its checkpoint."""
+        def failing_step(**kwargs):
+            raise RuntimeError('step failed')
+
+        self.teacup.metadata = self.metadata
+        self.teacup.last_step = None
+        self.teacup.pipeline_steps = [('quality', failing_step)]
+
+        with patch('cowbat.teacup.write_checkpoint') as mock_checkpoint:
+            with pytest.raises(RuntimeError, match='step failed'):
+                self.teacup.run_next_step()
+
+        mock_checkpoint.assert_not_called()
+
 
 @pytest.mark.integration
 def test_teacup_cowbat_integration():
     """
-    Integration test for the Teacup COWBAT pipeline.
+    Run Teacup against explicitly configured FASTQ and reference data.
     """
-    sequence_path = 'tests/testdata'
-    database_path = 'tests/testdata/databases'
+    sequence_path = os.environ.get('COWBAT_TEST_SEQUENCE_PATH')
+    database_path = os.environ.get('COWBAT_TEST_DATABASE_PATH')
+    if not sequence_path or not database_path:
+        pytest.skip(
+            'Set COWBAT_TEST_SEQUENCE_PATH and COWBAT_TEST_DATABASE_PATH '
+            'to run the Teacup integration test'
+        )
+
     logging_level = 'INFO'
     threads = 4
 

@@ -1,245 +1,122 @@
 #!/usr/bin/env python3
 
-"""
-A reduced version of the COWBAT pipeline for diagnostic laboratories
-"""
+"""Reduced Teacup COWBAT pipeline entry point."""
 
-# Standard imports
 from argparse import ArgumentParser
-import inspect
-import multiprocessing
 import os
-import traceback
-from typing import (
-    Callable,
-    List,
-    Tuple
-)
+import sys
 
-# Local imports
+if __package__ in (None, ""):
+    sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+
 from cowbat.assemble import assemble
-from cowbat.methods import (
-    check_programs,
-    initialize_logging,
-    read_checkpoint,
-    sample_metadata,
-    tilde_expand,
-    write_checkpoint,
-)
-from cowbat.agnostic_typing import agnostic_typing
+from cowbat.genus_specific_typing import genus_specific_typing
+from cowbat.pipeline import Pipeline, resolve_parental_database_path
+from cowbat.pipeline import sample_metadata as _pipeline_sample_metadata
+from cowbat.pipeline import write_checkpoint as _pipeline_write_checkpoint
 from cowbat.quality import quality
 from cowbat.quality_report import write_quality_report
-from cowbat.teacup_version import __version__
-from cowbat.taxonomy import taxonomy
+from cowbat.report_and_cleanup import report_and_cleanup
+from cowbat.stec import stec
+from cowbat.teacup_agnostic_typing import teacup_agnostic_typing
+from cowbat.teacup_taxonomy import teacup_taxonomy
+from cowbat.teacup_version import __version__ as TEACUP_VERSION
 
-__author__ = 'adamkoziol'
+# Compatibility names for callers that replace individual Teacup stages.
+agnostic_typing = teacup_agnostic_typing
+taxonomy = teacup_taxonomy
+sample_metadata = _pipeline_sample_metadata
+write_checkpoint = _pipeline_write_checkpoint
 
 
-class TeacupCOWBAT:
-    """
-    Runs the minimal COWBAT pipeline on sequence data. Determines checkpoints
-    if necessary, stores log files, metadata, and reports.
-    """
+PROGRAMS = [
+    "bakta", "bbduk.sh", "blastn", "bowtie2", "bowtie2-build", "bwa",
+    "confindr.py", "ectyper", "fastqc", "kma",
+    "makeblastdb", "mash", "multiqc", "pilon", "qualimap", "quast.py",
+    "reformat.sh", "samtools", "sistr", "SeqSero2_package.py", "skesa",
+]
+
+
+class TeacupCOWBAT(Pipeline):
+    """Run preprocessing, assembly, selected taxonomy, and typing stages."""
+
+    pipeline_name = "Teacup COWBAT"
+    teacup = True
+    checkpoint_filename = ".checkpoint.teacup"
+    pipeline_version = TEACUP_VERSION
+
+    def _load_metadata(self):
+        return sample_metadata(
+            error_logger=self.error_logger,
+            logger=self.logger,
+            metadata=self.metadata,
+            sequence_path=self.sequence_path,
+        )
+
+    def _write_checkpoint(self, *, step: str) -> None:
+        write_checkpoint(checkpoint_file=self.checkpoint_file, step=step)
 
     def __init__(
         self,
         sequence_path: str,
         database_path: str,
         logging_level: str,
-        threads: int = None
-    ):
-        # Initialise the variables
-        self.sequence_path = tilde_expand(path=sequence_path)
-        self.database_path = tilde_expand(path=database_path)
-        self.report_path = os.path.join(self.sequence_path, 'reports')
-
-        # Set the name of the checkpoint file
-        self.checkpoint_file = os.path.join(
-            self.sequence_path, '.checkpoint'
+        threads: int | None = None,
+    ) -> None:
+        super().__init__(
+            sequence_path=sequence_path,
+            database_path=database_path,
+            logging_level=logging_level,
+            stages=[
+                ("quality", quality),
+                ("assemble", assemble),
+                ("taxonomy", taxonomy),
+                ("quality_report", write_quality_report),
+                ("agnostic_typing", agnostic_typing),
+                ("stec", stec),
+                ("genus_specific_typing", genus_specific_typing),
+                ("report_and_cleanup", report_and_cleanup),
+            ],
+            programs=PROGRAMS,
+            threads=threads,
         )
 
-        # Set the name of the log files
-        self.log_file = os.path.join(self.sequence_path, 'log_file')
-        self.error_log_file = os.path.join(self.sequence_path, 'error.log')
 
-        # Initialize logging
-        self.logger, self.error_logger = initialize_logging(
-            error_log_file=self.error_log_file,
-            log_file=self.log_file,
-            logging_level=logging_level
-        )
-
-        # Print a welcome message
-        self.logger.info(
-            "Welcome to Teacup COWBAT version %s", __version__
-        )
-
-        # Set the list of required command line programs
-        programs = [
-            'bakta',
-            'bbduk.sh',
-            'bowtie2',
-            'centrifuge',
-            'confindr',
-            'fastqc',
-            'kma',
-            'mash',
-            'metaphlan',
-            'multiqc',
-            'pilon',
-            'prodigal',
-            'qualimap',
-            'quast.py',
-            'samtools',
-            'skesa'
-        ]
-
-        # Ensure that all the required programs are present in the environment
-        missing = check_programs(
-            logger=self.logger,
-            programs=programs
-        )
-
-        # If there are missing programs, exit
-        if missing:
-            raise SystemExit
-
-        # Determine the last successful step
-        self.last_step = read_checkpoint(checkpoint_file=self.checkpoint_file)
-        self.logger.info("Starting from step: %s", self.last_step)
-
-        # Define the pipeline steps and their corresponding methods
-        self.pipeline_steps: List[Tuple[str, Callable[[], None]]] = [
-            ('quality', quality),
-            ('assemble', assemble),
-            ('taxonomy', taxonomy),
-            ('quality_report', write_quality_report),
-            ('agnostic_typing', agnostic_typing)
-        ]
-
-        # Initialise the list of metadata
-        self.metadata = []
-
-        # Use the argument for the number of threads to use, or default to the
-        # number of cpus in the system
-        self.threads = threads if threads else multiprocessing.cpu_count() - 1
-
-    def main(self):
-        """
-        Run the Teacup COWBAT methods
-        """
-        self.metadata = sample_metadata(
-            error_logger=self.error_logger,
-            logger=self.logger,
-            metadata=self.metadata,
-            sequence_path=self.sequence_path
-        )
-        self.run_next_step()
-
-    def run_next_step(self) -> None:
-        """
-        Run the next step in the pipeline based on the last successful step.
-        """
-        start_index = 0
-
-        # Determine the starting index based on the last successful step
-        if self.last_step:
-            for i, (step, _) in enumerate(self.pipeline_steps):
-                if step == self.last_step:
-                    start_index = i + 1
-                    break
-
-        # Execute the steps from the determined starting index
-        for step, method in self.pipeline_steps[start_index:]:
-
-            self.logger.info('Running %s section of COWBAT', step)
-
-            try:
-                # Get the method's parameters
-                params = inspect.signature(method).parameters
-
-                # Prepare the arguments to pass to the method
-                args = {
-                    'analysis_type': step,
-                    'error_logger': self.error_logger,
-                    'commit': __version__,
-                    'log_file': self.log_file,
-                    'logger': self.logger,
-                    'metadata': self.metadata,
-                    'reference_file_path': self.database_path,
-                    'report_path': self.report_path,
-                    'sequence_path': self.sequence_path,
-                    'threads': self.threads
-                }
-
-                # Filter the arguments based on the method's parameters
-                filtered_args = {k: v for k, v in args.items() if k in params}
-
-                # Call the method with the filtered arguments
-                self.metadata = method(**filtered_args)
-
-                # Write the checkpoint
-                write_checkpoint(
-                    checkpoint_file=self.checkpoint_file,
-                    step=step
-                )
-                self.logger.info("Saved checkpoint at step: %s", step)
-            except Exception as exc:
-                self.logger.error(
-                    "Pipeline terminated due to an error at step '%s': %s",
-                    step, exc
-                )
-                self.logger.error(traceback.format_exc())
-                self.error_logger.error(traceback.format_exc())
-                raise
-
-
-def cli():
-    """
-    Command line argument parser
-    """
-    # Parser for arguments
+def cli() -> None:
+    """Run the Teacup command-line pipeline."""
     parser = ArgumentParser(
-        description='Assemble genomes from Illumina fastq files')
-    parser.add_argument(
-        '-v', '--version', action='version',
-        version=f'%(prog)s commit {__version__}'
+        description="Run the reduced Teacup COWBAT pipeline"
     )
     parser.add_argument(
-        '-s', '--sequence_path',
-        required=True,
-        help='Path of the folder containing sequencing reads'
+        "-v", "--version", action="version", version="Teacup COWBAT"
     )
+    parser.add_argument("-s", "--sequence_path", required=True)
+    database_path_group = parser.add_mutually_exclusive_group(required=True)
+    database_path_group.add_argument("-d", "--database_path")
+    database_path_group.add_argument(
+        "-p", "--parental_database_path", "--parental-database-path",
+        dest="parental_database_path",
+    )
+    parser.add_argument("-t", "--threads", type=int)
     parser.add_argument(
-        '-d', '--database_path',
-        required=True,
-        help='Path of the folder containing the database'
+        "-l", "--log",
+        choices=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
+        default="INFO",
     )
-    parser.add_argument(
-        '-t', '--threads',
-        help='Number of threads. Default is the number of cores in the system'
-    )
-    parser.add_argument(
-        '-l', '--log',
-        choices=['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'],
-        default='INFO',
-        help='Set the logging verbosity level'
-    )
-
-    # Parse the arguments
     arguments = parser.parse_args()
-
-    # Create the teacup object
-    teacup = TeacupCOWBAT(
+    database_path = arguments.database_path
+    if arguments.parental_database_path is not None:
+        database_path = resolve_parental_database_path(
+            parental_database_path=arguments.parental_database_path,
+            analysis_type="teacup",
+        )
+    TeacupCOWBAT(
         sequence_path=arguments.sequence_path,
-        database_path=arguments.database_path,
+        database_path=database_path,
         logging_level=arguments.log,
-        threads=arguments.threads
-    )
-
-    # Run the Teacup COWBAT pipeline
-    teacup.main()
+        threads=arguments.threads,
+    ).main()
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     cli()

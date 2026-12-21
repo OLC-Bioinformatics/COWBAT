@@ -302,8 +302,8 @@ def test_both_workflows_run_every_stage_through_finalization(tmp_path):
             == list(stage_names)
 
 
-def test_teacup_taxonomy_runs_only_mash_and_sixteens():
-    """Teacup taxonomy does not invoke GTDB-Tk or MetaPhlAn."""
+def test_teacup_taxonomy_runs_mash_and_both_sixteens_analyses():
+    """Teacup taxonomy runs legacy and KMA 16S workflows."""
     metadata = [CustomBox({
         'name': 'sample',
         'general': {},
@@ -313,6 +313,8 @@ def test_teacup_taxonomy_runs_only_mash_and_sixteens():
                return_value=metadata) as mash, \
             patch('cowbat.teacup_taxonomy.sixteens',
                   return_value=metadata) as sixteens, \
+            patch('cowbat.teacup_taxonomy.sixteens_kma',
+                  return_value=metadata) as sixteens_kma, \
             patch('cowbat.teacup_taxonomy.write_metadata_to_file') as write:
         result = teacup_taxonomy(
             error_logger=logging.getLogger('error'),
@@ -325,6 +327,9 @@ def test_teacup_taxonomy_runs_only_mash_and_sixteens():
     assert metadata[0].general.reference_genus == 'Escherichia'
     mash.assert_called_once()
     sixteens.assert_called_once()
+    sixteens_kma.assert_called_once()
+    assert sixteens_kma.call_args.kwargs['reference_database'] \
+        == 'sixteens_refseq'
     assert write.call_count == 2
 
 

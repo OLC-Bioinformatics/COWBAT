@@ -24,6 +24,7 @@ from cowbat.gtdbtk import (
     parse_gtbdtk_output
 )
 from cowbat.sixteens import sixteens
+from cowbat.sixteens_kma import sixteens_kma
 
 __author__ = 'adamkoziol'
 
@@ -124,6 +125,17 @@ def taxonomy(
         reference_file_path=reference_file_path,
         report_path=report_path,
         threads=threads
+    )
+
+    metadata = sixteens_kma(
+        log_file=log_file,
+        logger=logger,
+        metadata=metadata,
+        reference_file_path=reference_file_path,
+        report_path=report_path,
+        threads=threads,
+        reference_database='sixteens_refseq',
+        analysis_name='sixteens_kma'
     )
 
     # Write the metadata to file

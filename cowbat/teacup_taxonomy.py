@@ -12,6 +12,7 @@ from olctools.accessoryFunctions.accessoryFunctions import (
 from olctools.accessoryFunctions.metadata import CustomBox
 
 from cowbat.sixteens import sixteens
+from cowbat.sixteens_kma import sixteens_kma
 
 
 def teacup_taxonomy(
@@ -52,6 +53,16 @@ def teacup_taxonomy(
         reference_file_path=reference_file_path,
         report_path=report_path,
         threads=threads,
+    )
+    metadata = sixteens_kma(
+        log_file=log_file,
+        logger=logger,
+        metadata=metadata,
+        reference_file_path=reference_file_path,
+        report_path=report_path,
+        threads=threads,
+        reference_database="sixteens_refseq",
+        analysis_name="sixteens_kma",
     )
     write_metadata_to_file(
         error_logger=error_logger,

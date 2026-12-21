@@ -12,6 +12,7 @@ from olctools.accessoryFunctions.metadata import CustomBox
 from cowbat.sixteens import (
     _bait_reads,
     _ensure_blast_db,
+    _genus_from_reference_title,
     _map_to_genus,
     _mean_coverage,
     _parse_blast,
@@ -39,6 +40,16 @@ def _blast_row(subject, positives, bits, slen=100, nident=None):
     return '\t'.join(fields)
 
 
+def test_genus_parser_supports_legacy_and_refseq_headers():
+    """Keep legacy GI headers and new accession-pipe-title headers readable."""
+    assert _genus_from_reference_title(
+        'gi|123|ref|NR_000001.1| Escherichia coli 16S ribosomal RNA'
+    ) == 'Escherichia'
+    assert _genus_from_reference_title(
+        'NR_000002.1|[Bacillus] cereus 16S ribosomal RNA'
+    ) == '[Bacillus]'
+
+
 def test_parse_blast_selects_genus_by_subject_quality_and_coverage(tmp_path):
     """Filter low-coverage subjects and select the strongest genus."""
     bait = tmp_path / 'bait.fasta'
@@ -62,6 +73,39 @@ def test_parse_blast_selects_genus_by_subject_quality_and_coverage(tmp_path):
     assert sample.sixteens.gene == 's1'
     assert sample.sixteens.sixteens_match == 's1 Escherichia coli 16S'
     assert sample.sixteens.percent_identity == (85 / 90) * 100
+
+
+def test_parse_blast_reads_genus_after_pipe_in_refseq_header(tmp_path):
+    """Parse the updated RefSeq accession|genus FASTA header format."""
+    bait = tmp_path / 'bait.fasta'
+    bait.write_text(
+        '>NR_000001.1|Hippea jasoniae strain Mar08-272r 16S rRNA\n'
+        'ACGTACGT\n',
+        encoding='utf-8',
+    )
+    report = tmp_path / 'blast.tsv'
+    report.write_text(
+        _blast_row(
+            'NR_000001.1|Hippea',
+            90,
+            100,
+            nident=90,
+        ) + '\n',
+        encoding='utf-8',
+    )
+    sample = CustomBox({
+        'name': 'sample1',
+        'sixteens': CustomBox(
+            baitfile=str(bait),
+            blastreport=str(report),
+            coverage_threshold=0.0,
+        ),
+    })
+
+    _parse_blast(sample=sample, logger=logging.getLogger('sixteens'))
+
+    assert sample.sixteens.genus == 'Hippea'
+    assert sample.sixteens.gene == 'NR_000001.1|Hippea'
 
 
 def test_top_blast_identity_and_mean_coverage(tmp_path):

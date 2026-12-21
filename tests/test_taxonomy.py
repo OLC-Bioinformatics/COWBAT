@@ -39,6 +39,8 @@ def test_taxonomy_runs_stages_in_order_and_returns_updated_metadata():
                ) or gtdb_metadata), \
          patch('cowbat.taxonomy.sixteens',
                side_effect=record('sixteens', sixteens_metadata)), \
+         patch('cowbat.taxonomy.sixteens_kma',
+               side_effect=record('sixteens_kma', sixteens_metadata)), \
          patch('cowbat.taxonomy.write_metadata_to_file') as write_metadata:
         result = taxonomy(
             error_logger=logging.getLogger('taxonomy-errors'),
@@ -53,12 +55,14 @@ def test_taxonomy_runs_stages_in_order_and_returns_updated_metadata():
 
     assert result == sixteens_metadata
     assert [name for name, _ in calls] == [
-        'mash', 'metaphlan', 'gtdbtk', 'parse_gtdbtk', 'sixteens'
+        'mash', 'metaphlan', 'gtdbtk', 'parse_gtdbtk', 'sixteens',
+        'sixteens_kma'
     ]
     assert calls[0][1] == metadata
     assert calls[1][1] == mash_metadata
     assert calls[3][1] == mash_metadata
     assert calls[4][1] == gtdb_metadata
+    assert calls[5][1] == sixteens_metadata
     assert write_metadata.call_count == 4
 
 
@@ -75,6 +79,8 @@ def test_teacup_taxonomy_copies_mash_genus_for_downstream_typing():
     ), patch(
         'cowbat.teacup_taxonomy.sixteens', return_value=metadata
     ) as sixteens, patch(
+        'cowbat.teacup_taxonomy.sixteens_kma', return_value=metadata
+    ) as sixteens_kma, patch(
         'cowbat.teacup_taxonomy.write_metadata_to_file'
     ):
         result = teacup_taxonomy(
@@ -90,3 +96,4 @@ def test_teacup_taxonomy_copies_mash_genus_for_downstream_typing():
     assert result is metadata
     assert metadata[0].general.reference_genus == 'Escherichia'
     assert sixteens.call_args.kwargs['metadata'] is metadata
+    assert sixteens_kma.call_args.kwargs['metadata'] is metadata

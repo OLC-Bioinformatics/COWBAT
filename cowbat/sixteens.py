@@ -500,6 +500,16 @@ def _run_blast(
         )
 
 
+def _genus_from_reference_title(title: str) -> str:
+    """Extract genus from legacy GI or accession-pipe-title FASTA headers."""
+    if '|' in title:
+        taxonomy = title.rsplit('|', 1)[-1].strip()
+    else:
+        tokens = title.split()
+        taxonomy = ' '.join(tokens[1:]) if len(tokens) > 1 else ''
+    return taxonomy.split(maxsplit=1)[0] if taxonomy else 'ND'
+
+
 def _parse_blast(
     *,  # Enforce keyword arguments
     sample: CustomBox,
@@ -570,12 +580,7 @@ def _parse_blast(
                 continue
             # Recover full title if present
             title_line = accession_title.get(sseqid, sseqid)
-            title_tokens = title_line.split()
-            genus = 'ND'
-            for tok in title_tokens[1:]:
-                if tok and tok[0].isalpha() and tok[0].isupper():
-                    genus = tok
-                    break
+            genus = _genus_from_reference_title(title_line)
             if genus == 'ND':
                 continue
 

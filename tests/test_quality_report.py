@@ -274,6 +274,28 @@ class TestQualityReport:
         )
         assert sample_data == expected_data
 
+    def test_generate_sample_data_flattens_embedded_tsv_whitespace(
+        self, monkeypatch
+    ):
+        """Mash reference text must not create extra quality-report rows."""
+        monkeypatch.setattr(
+            self.metadata[0].mash,
+            'closest_refseq',
+            'Citrobacter braakii\nstrain\tDSM 17596',
+        )
+
+        sample_data = generate_sample_data(
+            commit=self.commit,
+            logger=self.logger,
+            reference_file_path=self.reference_file_path,
+            sample=self.metadata[0],
+        )
+        values = sample_data.rstrip('\n').split('\t')
+
+        assert sample_data.count('\n') == 1
+        assert len(values) == len(QUALITY_HEADERS)
+        assert values[12] == 'Citrobacter braakii strain DSM 17596'
+
     def test_generate_sample_data_uses_folder_version(self, tmp_path):
         """Read the database version from the suite/date directory."""
         reference_file_path = tmp_path / 'teacup-261014'

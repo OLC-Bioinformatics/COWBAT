@@ -308,6 +308,23 @@ class TestMash:
                 'GCF_000462465': 'Escherichia coli B95'
             }
 
+    def test_populate_ref_dict_strips_line_ending_from_organism_name(
+        self, tmp_path
+    ):
+        """Do not retain the row terminator in the final summary column."""
+        reference_file = tmp_path / 'assembly_summary_refseq.txt'
+        reference_file.write_text(
+            '#assembly_accession\tbioproject\tbiosample\twgs_master\t'
+            'refseq_category\ttaxid\tspecies_taxid\torganism_name\n'
+            'GCF_000462465.2\tna\tna\tna\tna\tna\t562\t'
+            'Escherichia coli B95\n',
+            encoding='utf-8',
+        )
+
+        assert _populate_ref_dict(str(tmp_path)) == {
+            'GCF_000462465': 'Escherichia coli B95'
+        }
+
     @patch('builtins.open', new_callable=mock_open, read_data='data')
     def test_load_mash_data(self, mock_open_instance):
         """
@@ -421,4 +438,32 @@ class TestMash:
         )
         mock_open_instance().write.assert_any_call(
             'sample1\tHelicobacter\tHelicobacter pullorum\t0.001\t0.05\t100\n'
+        )
+
+    @patch('builtins.open', new_callable=mock_open)
+    def test_write_mash_report_flattens_embedded_whitespace(
+        self, mock_open_instance
+    ):
+        """Mash names must not split a TSV record across physical lines."""
+        sample = self.metadata[0]
+        sample[self.analysis_type].closest_refseq = (
+            'Helicobacter pullorum\nstrain\tDSM 1'
+        )
+
+        write_mash_report(
+            analysis_type=self.analysis_type,
+            logger=self.logger,
+            metadata=[sample],
+            report_path=self.report_path,
+        )
+
+        handle = mock_open_instance()
+        written_content = ''.join(
+            call.args[0] for call in handle.write.call_args_list
+        )
+        rows = written_content.splitlines()
+        assert len(rows) == 2
+        assert len(rows[1].split('\t')) == 6
+        assert rows[1].split('\t')[2] == (
+            'Helicobacter pullorum strain DSM 1'
         )

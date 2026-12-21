@@ -70,13 +70,21 @@ def extract_attribute(
     try:
         value = getattr(sample, attribute)
         if number:
-            return f"{value}\t" if value is not None else "0\t"
-        return f"{value}\t"
+            return (
+                f"{_format_tsv_value(value)}\t"
+                if value is not None else "0\t"
+            )
+        return f"{_format_tsv_value(value)}\t"
     except AttributeError:
         logger.error(
             "Attribute '%s' not found in sample: %s", attribute, sample
         )
         return "NA\t"
+
+
+def _format_tsv_value(value: Any) -> str:
+    """Flatten whitespace so a value cannot create extra TSV rows or cells."""
+    return ' '.join(str(value).split())
 
 
 def extract_n50(*, logger: logging.Logger, sample: Any) -> str:

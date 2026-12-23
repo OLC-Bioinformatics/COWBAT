@@ -24,10 +24,11 @@ requirements:
   run:
     - python=3.12
     - python-box=7.3.2
+    - click
     - biopython =1.81
     - genemethods >=0.0.0.61
     - genewrappers >=0.0.0.10
-    - olctools >=1.3.5
+    - olctools >=1.4.4
     - pandas >=2.3
     - rauth >=0.7.3
     - xlsxwriter >=3.2

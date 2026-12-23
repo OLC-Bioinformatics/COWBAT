@@ -7,22 +7,19 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    env: 
-      CONDA_PKG_PATH: /usr/share/miniconda/conda-bld/noarch
     steps:
     - name: Checkout code
-      uses: actions/checkout@v2
+      uses: actions/checkout@v4
     - name: Setup Conda
       uses: conda-incubator/setup-miniconda@v2
       with:
         activate-environment: teacup_cowbat_env
         python-version: 3.12.3
+        miniconda-version: "latest"
         auto-activate-base: false
         channels: olcbioinformatics,bioconda,conda-forge
     - name: Install Conda build
       run: conda install -y conda-build
-    - name: Install conda-verify
-      run: conda install -y conda-verify
     - name: Set version
       run: echo "VERSION=${{ github.event.release.tag_name }}" >> $GITHUB_ENV
     - name: Download source code
@@ -32,24 +29,29 @@ jobs:
         echo "HASH=$(sha256sum $VERSION.tar.gz | awk '{ print $1 }')" >> $GITHUB_ENV
     - name: Update meta.yaml
       run: |
-        sed -i "s/{{ version }}/${VERSION#v}/g" recipes/teacup.yaml
-        sed -i "s|{{ url }}|https://github.com/OLC-Bioinformatics/COWBAT/archive/$VERSION.tar.gz|g" recipes/teacup.yaml
-        sed -i "s/{{ sha256 }}/$HASH/g" recipes/teacup.yaml
+        sed -i "s/{{ version }}/${VERSION#v}/g" recipes/meta.yaml
+        sed -i "s|{{ url }}|https://github.com/OLC-Bioinformatics/COWBAT/archive/$VERSION.tar.gz|g" recipes/meta.yaml
+        sed -i "s/{{ sha256 }}/$HASH/g" recipes/meta.yaml
     - name: Build Conda package
       run: |
-        conda build --file recipes/teacup.yaml
+        conda build recipes --output-folder "$RUNNER_TEMP/conda-bld"
+        echo "CONDA_PKG_PATH=$RUNNER_TEMP/conda-bld/noarch" >> "$GITHUB_ENV"
     - name: Upload Conda package
-      uses: actions/upload-artifact@v2
+      uses: actions/upload-artifact@v4
       with:
-        name: azure_batch
-        path: $CONDA_PKG_PATH/teacup_cowbat-*.tar.bz2
+        name: teacup-cowbat
+        path: ${{ env.CONDA_PKG_PATH }}/teacup_cowbat-*.conda
+        if-no-files-found: error
     - name: Install anaconda-client
       run: |
         conda install -y anaconda-client
         echo "$(conda info --base)/bin" >> $GITHUB_PATH
     - name: Upload package to olcbioinformatics
+      env:
+        ANACONDA_API_TOKEN: ${{ secrets.OLCBIOINFORMATICS_TEACUP_ANACONDA_API_TOKEN }}
       run: |
-        anaconda -t ${{ secrets.OLCBIOINFORMATICS_TEACUP_ANACONDA_API_TOKEN }} upload -u olcbioinformatics $CONDA_PKG_PATH/teacup_cowbat-*.tar.bz2
-    - name: Upload package to adamkoziol
-      run: |
-        anaconda -t ${{ secrets.ADAMKOZIOL_TEACUP_ANACONDA_API_TOKEN }} upload -u adamkoziol $CONDA_PKG_PATH/teacup_cowbat-*.tar.bz2
+        if [ -z "$ANACONDA_API_TOKEN" ]; then
+          echo "::error::OLCBIOINFORMATICS_TEACUP_ANACONDA_API_TOKEN is not configured."
+          exit 1
+        fi
+        anaconda -t "$ANACONDA_API_TOKEN" upload -u olcbioinformatics "$CONDA_PKG_PATH"/teacup_cowbat-*.conda

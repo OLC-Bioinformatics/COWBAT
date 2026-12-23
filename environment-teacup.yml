@@ -1,0 +1,33 @@
+name: teacup
+channels:
+  - conda-forge
+  - bioconda
+  - olcbioinformatics
+  - Freenome
+dependencies:
+  - python=3.12
+  - setuptools<81
+  - python-box=7.3.2
+  - biopython=1.81
+  - olctools>=1.4.4
+  - pandas>=2.3
+  - rauth>=0.7.3
+  - xlsxwriter>=3.2
+  - bbmap>=39.33
+  - blast>=2.16
+  - bowtie2>=2.5
+  - bwa>=0.7
+  - confindr>=0.8.2
+  - ectyper>=2.0
+  - fastqc>=0.12
+  - kma>=1.5
+  - mash>=2.3
+  - multiqc>=1.21
+  - pilon>=1.24
+  - qualimap>=2.3
+  - quast>=5.3
+  - samtools>=1.22
+  - sistr_cmd>=1.1
+  - skesa>=2.5
+  - git
+  - pip

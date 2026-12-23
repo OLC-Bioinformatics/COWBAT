@@ -30,8 +30,8 @@ write_checkpoint = _pipeline_write_checkpoint
 
 
 PROGRAMS = [
-    "bakta", "bbduk.sh", "blastn", "bowtie2", "bowtie2-build", "bwa",
-    "confindr.py", "ectyper", "fastqc", "kma",
+    "bbduk.sh", "blastn", "bowtie2", "bowtie2-build", "bwa",
+    "confindr.py", "docker", "ectyper", "fastqc", "kma",
     "makeblastdb", "mash", "multiqc", "pilon", "qualimap", "quast.py",
     "reformat.sh", "samtools", "sistr", "SeqSero2_package.py", "skesa",
 ]

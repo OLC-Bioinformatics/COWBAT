@@ -231,6 +231,8 @@ def test_entry_points_preflight_all_stage_commands():
 
     assert required_commands <= set(full_entrypoint.PROGRAMS)
     assert required_commands <= set(teacup_entrypoint.PROGRAMS)
+    assert 'docker' in teacup_entrypoint.PROGRAMS
+    assert 'bakta' not in teacup_entrypoint.PROGRAMS
     assert 'docker compose' in full_entrypoint.PROGRAMS
     assert 'docker compose' not in teacup_entrypoint.PROGRAMS
     assert 'centrifuge' not in full_entrypoint.PROGRAMS

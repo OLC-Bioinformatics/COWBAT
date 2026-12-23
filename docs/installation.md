@@ -49,6 +49,43 @@ The extra `PATH` entry makes its command available while the COWBAT environment
 remains active. Because SeqSero2 needs its own Python interpreter, use
 `$CONDA_PREFIX/bin/python` when invoking Python modules from the main
 environment after adding SeqSero2 to `PATH`.
+
+#### Teacup-only Conda environment
+
+For the reduced Teacup pipeline, create the smaller environment from
+`environment-teacup.yml`. It omits GTDB-Tk and MetaPhlAn, which are used by
+full COWBAT. Teacup runs Bakta in its pinned Docker image, so Docker must be
+available on the host; a separate host Bakta installation is not needed.
+SeqSero2 remains in its separate environment because its Biopython requirement
+conflicts with the Teacup environment.
+
+From the COWBAT checkout, create and activate the environments, then add the
+SeqSero2 executable to `PATH`:
+
+```
+conda env create --prefix /path/to/virtual_environments/teacup -f environment-teacup.yml
+conda env create --prefix /path/to/virtual_environments/seqsero2 -f environment-seqsero2.yml
+conda activate /path/to/virtual_environments/teacup
+export PATH="/path/to/virtual_environments/seqsero2/bin:$PATH"
+```
+
+The Teacup STEC stage imports STEC_KMA source from the sibling checkout. If it
+is not already present, clone the compatible release before installing:
+
+```
+git clone --branch v2025.05.20.1 https://github.com/OLC-Bioinformatics/STEC_KMA.git ../STEC_KMA
+```
+
+Install the updated sibling repositories in editable mode from the COWBAT
+checkout, in dependency order:
+
+```
+python -m pip install -e ../genewrappers
+python -m pip install -e ../genemethods
+python -m pip install -e ../STEC_KMA
+python -m pip install -e .
+```
+
 The installed workflow commands are `cowbat` and `teacup`. The deprecated
 standalone `assembly_pipeline.py`, `assembly_typing.py`, and
 `validate_cowbat.py` scripts are not installed; use the supported workflow
@@ -97,7 +134,7 @@ Choose `teacup` or `cowbat` explicitly. The setup downloads the shared OLC
 targets, Mash, ConFindr, rMLST, MLST, and the pinned PoreSippR Shiga toxin
 operon FASTA. Full COWBAT also downloads ResFinder and virulence targets.
 
-During a COWBAT run, a missing genus-specific MLST definition is also
+During a COWBAT or Teacup run, a missing genus-specific MLST definition is also
 requested from PubMLST and saved under `MLST/<Genus>` in the selected database
 suite. The PubMLST downloader's configured default scheme is used when
 available; Citrobacter uses the supported `Citrobacter freundii` scheme.
